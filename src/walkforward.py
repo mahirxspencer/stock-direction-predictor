@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -25,7 +24,14 @@ from . import config
 from .data_loader import download_stock_data
 from .features import add_features, get_feature_columns
 from .models import build_models
-from .study import finish_study, parse_study_args, run_tickers
+from .study import (
+    base_report,
+    finish_study,
+    format_interval,
+    format_value,
+    parse_study_args,
+    run_tickers,
+)
 from .validation import (
     BOOTSTRAP_ROUNDS,
     BOOTSTRAP_SEED,
@@ -280,27 +286,19 @@ def run_study(
             pooled.setdefault(name, []).extend(model_rows)
 
     return {
-        "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
-        "start": start,
-        "end": end,
-        "train_months": train_months,
-        "test_months": test_months,
-        "step_months": step_months,
-        "tickers": list(tickers),
-        "folds_per_ticker": folds_per_ticker,
-        "errors": errors,
+        **base_report(
+            start=start,
+            end=end,
+            train_months=train_months,
+            test_months=test_months,
+            step_months=step_months,
+            tickers=tickers,
+            folds_per_ticker=folds_per_ticker,
+            errors=errors,
+        ),
         "pooled": {name: summarize(model_rows) for name, model_rows in pooled.items()},
         "per_ticker": per_ticker,
     }
-
-
-def _fmt(value: float | None) -> str:
-    return "n/a" if value is None else f"{value:.3f}"
-
-
-def _fmt_interval(interval: list[float | None]) -> str:
-    low, high = interval
-    return "n/a" if low is None or high is None else f"[{low:.3f}, {high:.3f}]"
 
 
 def print_report(report: dict[str, Any]) -> None:
@@ -323,25 +321,25 @@ def print_report(report: dict[str, Any]) -> None:
     print("-" * len(header))
     for name, summary in report["pooled"].items():
         print(
-            f"{name:22}{summary['n']:>7}{_fmt(summary['accuracy']):>8}"
-            f"{_fmt(summary['baseline_accuracy']):>8}{_fmt(summary['auc']):>8}  "
-            f"{_fmt_interval(summary['auc_ci95']):<17}"
-            f"{_fmt(summary['mcnemar_p']):>11}  {summary['verdict']}"
+            f"{name:22}{summary['n']:>7}{format_value(summary['accuracy']):>8}"
+            f"{format_value(summary['baseline_accuracy']):>8}{format_value(summary['auc']):>8}  "
+            f"{format_interval(summary['auc_ci95']):<17}"
+            f"{format_value(summary['mcnemar_p']):>11}  {summary['verdict']}"
         )
 
     print()
     print("Accuracy minus baseline, fold-cluster 95% CI:")
     for name, summary in report["pooled"].items():
         print(
-            f"  {name:22}{_fmt(summary['accuracy_delta'])} "
-            f"{_fmt_interval(summary['accuracy_delta_ci95'])}"
+            f"  {name:22}{format_value(summary['accuracy_delta'])} "
+            f"{format_interval(summary['accuracy_delta_ci95'])}"
         )
 
     print()
     print("Per-ticker AUC (out of sample):")
     for ticker, result in report["per_ticker"].items():
         parts = [
-            f"{name.split('_')[0]}={_fmt(model['auc'])}"
+            f"{name.split('_')[0]}={format_value(model['auc'])}"
             for name, model in result["models"].items()
         ]
         print(f"  {ticker:6} folds={result['folds']:<3} " + "  ".join(parts))

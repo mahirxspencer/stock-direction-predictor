@@ -16,8 +16,9 @@ Three design choices matter for honesty:
   it, not about a feature they never saw.
 * Only the error difference gets an interval. Rank win counts are descriptive.
 
-Folds, embargo and calendar-block intervals come from the shared validation
-module, so the two studies differ only in their target.
+Folds and calendar-block intervals come from the shared validation module, and
+both studies apply the same one-row embargo, so they differ only in their
+target.
 """
 
 from __future__ import annotations
@@ -25,7 +26,6 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from datetime import UTC, datetime
 from statistics import mean
 from typing import Any
 
@@ -36,7 +36,15 @@ from . import config
 from .data_loader import download_stock_data
 from .features import add_features, get_feature_columns
 from .models import build_regressors
-from .study import finish_study, parse_study_args, run_tickers
+from .study import (
+    base_report,
+    finish_study,
+    format_delta,
+    format_interval,
+    format_value,
+    parse_study_args,
+    run_tickers,
+)
 from .validation import MIN_TEST_ROWS, MIN_TRAIN_ROWS, Fold, cluster_bootstrap
 
 TARGET = "magnitude"
@@ -416,15 +424,16 @@ def run_study(
         pooled_rows.extend(run.rows)
 
     return {
-        "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
-        "start": start,
-        "end": end,
-        "train_months": train_months,
-        "test_months": test_months,
-        "step_months": step_months,
-        "tickers": list(tickers),
-        "folds_per_ticker": folds_per_ticker,
-        "errors": errors,
+        **base_report(
+            start=start,
+            end=end,
+            train_months=train_months,
+            test_months=test_months,
+            step_months=step_months,
+            tickers=tickers,
+            folds_per_ticker=folds_per_ticker,
+            errors=errors,
+        ),
         "target": "log Parkinson volatility of the next trading day",
         "predictors": {
             name: summarize_predictor(pooled_rows, key)
@@ -443,19 +452,6 @@ def run_study(
         "test_windows": test_windows,
         "per_ticker": per_ticker,
     }
-
-
-def _fmt(value: float | None) -> str:
-    return "n/a" if value is None else f"{value:.3f}"
-
-
-def _fmt_delta(value: float | None) -> str:
-    return "n/a" if value is None else f"{value:+.4f}"
-
-
-def _fmt_interval(interval: list[float | None]) -> str:
-    low, high = interval
-    return "n/a" if low is None or high is None else f"[{low:.3f}, {high:.3f}]"
 
 
 def print_report(report: dict[str, Any]) -> None:
@@ -479,9 +475,9 @@ def print_report(report: dict[str, Any]) -> None:
     for name, summary in report["predictors"].items():
         low, high = summary["rank_range"]
         print(
-            f"{name:22}{summary['n']:>7}{_fmt(summary['mae']):>8}  "
-            f"{_fmt_interval(summary['mae_ci95']):<17}"
-            f"{_fmt(summary['rank_mean']):>10}  [{_fmt(low)}, {_fmt(high)}]"
+            f"{name:22}{summary['n']:>7}{format_value(summary['mae']):>8}  "
+            f"{format_interval(summary['mae_ci95']):<17}"
+            f"{format_value(summary['rank_mean']):>10}  [{format_value(low)}, {format_value(high)}]"
         )
 
     print()
@@ -490,10 +486,10 @@ def print_report(report: dict[str, Any]) -> None:
         for baseline, comparison in comparisons.items():
             print(
                 f"  {name:22}vs {baseline:12}"
-                f"MAE {_fmt_delta(comparison['mae_improvement'])} "
-                f"{_fmt_interval(comparison['mae_improvement_ci95'])} "
+                f"MAE {format_delta(comparison['mae_improvement'])} "
+                f"{format_interval(comparison['mae_improvement_ci95'])} "
                 f"better in {comparison['mae_windows_better']}  "
-                f"rank {_fmt_delta(comparison['rank_gain_mean'])} "
+                f"rank {format_delta(comparison['rank_gain_mean'])} "
                 f"better in {comparison['rank_windows_better']}  "
                 f"{comparison['verdict']}"
             )
@@ -502,7 +498,7 @@ def print_report(report: dict[str, Any]) -> None:
     print("Per-ticker rank mean (out of sample, averaged over that ticker's windows):")
     for ticker, result in report["per_ticker"].items():
         parts = [
-            f"{name.split('_')[0]}={_fmt(stats['rank_mean'])}"
+            f"{name.split('_')[0]}={format_value(stats['rank_mean'])}"
             for name, stats in result["predictors"].items()
             if stats is not None
         ]

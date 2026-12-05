@@ -2,8 +2,9 @@
 
 Both studies download one ticker at a time, build their own frame, roll the same
 folds and record a per-ticker failure instead of aborting the run. That loop,
-the CLI definition and the report-writing tail live here, so error handling and
-exit codes cannot drift between the direction and magnitude commands.
+the CLI definition, the report header and the report-writing tail live here, so
+error handling, exit codes and shared fields cannot drift between the direction
+and magnitude commands.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import argparse
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,16 +24,16 @@ from .validation import DEFAULT_TICKERS, Fold, build_folds
 
 
 @dataclass(frozen=True)
-class TickerRun:
+class TickerRun[RowsT]:
     """One ticker's folds and out-of-sample rows, as returned by a study."""
 
     ticker: str
     folds: list[Fold]
-    rows: Any
+    rows: RowsT
     skipped: list[str]
 
 
-def run_tickers(
+def run_tickers[RowsT](
     tickers: list[str],
     start: str,
     end: str,
@@ -42,14 +43,14 @@ def run_tickers(
     *,
     download: Callable[[str, str, str], pd.DataFrame],
     build_frame: Callable[[pd.DataFrame], pd.DataFrame],
-    run_fold: Callable[[pd.DataFrame, list[Fold], str], tuple[Any, list[str]]],
-) -> tuple[list[TickerRun], dict[str, str]]:
+    run_fold: Callable[[pd.DataFrame, list[Fold], str], tuple[RowsT, list[str]]],
+) -> tuple[list[TickerRun[RowsT]], dict[str, str]]:
     """Run one study across tickers, recording failures instead of raising.
 
     ``download`` is passed in rather than imported so each study's tests can
     replace its own module attribute without reaching into this one.
     """
-    runs: list[TickerRun] = []
+    runs: list[TickerRun[RowsT]] = []
     errors: dict[str, str] = {}
 
     for requested in tickers:
@@ -63,9 +64,7 @@ def run_tickers(
 
         folds = build_folds(frame["date"], train_months, test_months, step_months)
         rows, skipped = run_fold(frame, folds, ticker)
-        runs.append(
-            TickerRun(ticker=ticker, folds=folds, rows=rows, skipped=skipped)
-        )
+        runs.append(TickerRun(ticker=ticker, folds=folds, rows=rows, skipped=skipped))
 
     return runs, errors
 
@@ -82,6 +81,47 @@ def parse_study_args(
     parser.add_argument("--test-months", type=int, default=6)
     parser.add_argument("--step-months", type=int, default=6)
     return parser.parse_args(argv)
+
+
+def base_report(
+    *,
+    start: str,
+    end: str,
+    train_months: int,
+    test_months: int,
+    step_months: int,
+    tickers: list[str],
+    folds_per_ticker: dict[str, int],
+    errors: dict[str, str],
+) -> dict[str, Any]:
+    """The fields every study report carries, in a stable order."""
+    return {
+        "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
+        "start": start,
+        "end": end,
+        "train_months": train_months,
+        "test_months": test_months,
+        "step_months": step_months,
+        "tickers": list(tickers),
+        "folds_per_ticker": folds_per_ticker,
+        "errors": errors,
+    }
+
+
+def format_value(value: float | None) -> str:
+    """Three decimal places, or ``n/a`` for a missing measurement."""
+    return "n/a" if value is None else f"{value:.3f}"
+
+
+def format_delta(value: float | None) -> str:
+    """A signed four-decimal change, or ``n/a``."""
+    return "n/a" if value is None else f"{value:+.4f}"
+
+
+def format_interval(interval: list[float | None]) -> str:
+    """A closed interval with both ends formatted, or ``n/a``."""
+    low, high = interval
+    return "n/a" if low is None or high is None else f"[{low:.3f}, {high:.3f}]"
 
 
 def finish_study(

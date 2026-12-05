@@ -50,7 +50,7 @@ stock-direction-predictor/
 │   ├── models.py                 # classifier + regressor registries, shared by the two studies
 │   ├── train.py
 │   ├── evaluate.py
-│   ├── validation.py             # folds, embargo and bootstrap shared by both studies
+│   ├── validation.py             # folds and bootstrap shared by both studies
 │   ├── walkforward.py            # rolling out-of-sample direction study
 │   ├── magnitude.py              # the same design, predicting the size of the move
 │   ├── study.py                  # ticker loop, CLI and report writing shared by both
