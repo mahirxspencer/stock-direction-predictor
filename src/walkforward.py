@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -87,7 +88,7 @@ def run_walk_forward(
 ) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
     """Fit every model on each fold and collect its out-of-sample predictions."""
     feature_columns = get_feature_columns()
-    rows: dict[str, list[dict[str, Any]]] = {name: [] for name in build_models()}
+    rows: dict[str, list[dict[str, Any]]] = {}
     skipped: list[str] = []
 
     for index, fold in enumerate(folds, start=1):
@@ -115,6 +116,7 @@ def run_walk_forward(
         baseline = int(y_train.mode().iloc[0])
 
         for model_name, model in build_models().items():
+            rows.setdefault(model_name, [])
             model.fit(train[feature_columns], y_train)
             predictions = np.asarray(model.predict(test[feature_columns]), dtype=int)
             probabilities = (
@@ -169,29 +171,6 @@ def _auc(y: np.ndarray, scores: np.ndarray) -> float | None:
     return float((ranks[positives].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
 
 
-def _bootstrap_auc_ci(
-    y: np.ndarray,
-    scores: np.ndarray,
-    rounds: int = BOOTSTRAP_ROUNDS,
-    seed: int = BOOTSTRAP_SEED,
-) -> tuple[float | None, float | None]:
-    """Percentile bootstrap over rows, used when rows carry no cluster labels."""
-    generator = np.random.default_rng(seed)
-    values: list[float] = []
-    for _ in range(rounds):
-        sample = generator.integers(0, len(y), len(y))
-        y_sample = y[sample]
-        if len(np.unique(y_sample)) < 2:
-            continue
-        auc = _auc(y_sample, scores[sample])
-        if auc is not None:
-            values.append(auc)
-    if not values:
-        return None, None
-    low, high = np.percentile(values, [2.5, 97.5])
-    return float(low), float(high)
-
-
 def _fold_groups(rows: list[dict[str, Any]]) -> list[np.ndarray]:
     """Row indices grouped by calendar test window, the units that are resampled.
 
@@ -206,6 +185,41 @@ def _fold_groups(rows: list[dict[str, Any]]) -> list[np.ndarray]:
     return [np.array(indices, dtype=int) for indices in clusters.values()]
 
 
+def _cluster_bootstrap(
+    rows: list[dict[str, Any]],
+    statistic: Callable[[np.ndarray], float | None],
+    rounds: int = BOOTSTRAP_ROUNDS,
+    seed: int = BOOTSTRAP_SEED,
+) -> tuple[float | None, float | None]:
+    """Percentile interval from resampling whole calendar blocks.
+
+    Daily rows inside a block are serially dependent, and simultaneous blocks in
+    different tickers move with the same market, so resampling individual rows
+    would pretend there is more independent evidence than there is. When rows
+    carry no block labels at all the sample falls back to resampling rows.
+
+    The study has 18 calendar blocks, so this percentile interval is approximate
+    rather than exact; it is used to judge the point estimate, not to pin a
+    precise bound.
+    """
+    groups = _fold_groups(rows)
+    generator = np.random.default_rng(seed)
+    values: list[float] = []
+    for _ in range(rounds):
+        if len(groups) >= 2:
+            chosen = generator.integers(0, len(groups), len(groups))
+            sample = np.concatenate([groups[position] for position in chosen])
+        else:
+            sample = generator.integers(0, len(rows), len(rows))
+        value = statistic(sample)
+        if value is not None:
+            values.append(value)
+    if not values:
+        return None, None
+    low, high = np.percentile(values, [2.5, 97.5])
+    return float(low), float(high)
+
+
 def _cluster_bootstrap_auc_ci(
     rows: list[dict[str, Any]],
     y: np.ndarray,
@@ -213,32 +227,8 @@ def _cluster_bootstrap_auc_ci(
     rounds: int = BOOTSTRAP_ROUNDS,
     seed: int = BOOTSTRAP_SEED,
 ) -> tuple[float | None, float | None]:
-    """Resample whole folds, not individual days.
-
-    Daily rows inside a fold are serially dependent, so an ordinary bootstrap
-    pretends there is more independent evidence than there is and reports an
-    interval that is too narrow. Resampling the fold clusters keeps each block
-    intact and is the interval used for the verdict.
-    """
-    groups = _fold_groups(rows)
-    if len(groups) < 2:
-        return _bootstrap_auc_ci(y, scores, rounds, seed)
-
-    generator = np.random.default_rng(seed)
-    values: list[float] = []
-    for _ in range(rounds):
-        chosen = generator.integers(0, len(groups), len(groups))
-        sample = np.concatenate([groups[position] for position in chosen])
-        y_sample = y[sample]
-        if len(np.unique(y_sample)) < 2:
-            continue
-        auc = _auc(y_sample, scores[sample])
-        if auc is not None:
-            values.append(auc)
-    if not values:
-        return None, None
-    low, high = np.percentile(values, [2.5, 97.5])
-    return float(low), float(high)
+    """Calendar-block interval for the pooled AUC."""
+    return _cluster_bootstrap(rows, lambda index: _auc(y[index], scores[index]), rounds, seed)
 
 
 def _cluster_bootstrap_delta_ci(
@@ -248,25 +238,19 @@ def _cluster_bootstrap_delta_ci(
     rounds: int = BOOTSTRAP_ROUNDS,
     seed: int = BOOTSTRAP_SEED,
 ) -> tuple[float | None, float | None]:
-    """Fold-cluster interval for accuracy minus baseline accuracy.
+    """Calendar-block interval for accuracy minus baseline accuracy.
 
     The comparison is paired inside a row (both calls are scored on the same
-    day), so resampling clusters keeps that pairing.
+    day), so resampling blocks keeps that pairing.
     """
-    groups = _fold_groups(rows)
-    if len(groups) < 2:
-        return None, None
-
-    generator = np.random.default_rng(seed)
-    values: list[float] = []
-    for _ in range(rounds):
-        chosen = generator.integers(0, len(groups), len(groups))
-        sample = np.concatenate([groups[position] for position in chosen])
-        values.append(
-            float(model_correct[sample].mean() - baseline_correct[sample].mean())
-        )
-    low, high = np.percentile(values, [2.5, 97.5])
-    return float(low), float(high)
+    return _cluster_bootstrap(
+        rows,
+        lambda index: float(
+            model_correct[index].mean() - baseline_correct[index].mean()
+        ),
+        rounds,
+        seed,
+    )
 
 
 def _mcnemar_p(model_correct: np.ndarray, baseline_correct: np.ndarray) -> float:
@@ -484,7 +468,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     output_path = config.walkforward_path()
-    storage.atomic_write_json(output_path, report)
+    try:
+        storage.atomic_write_json(output_path, report)
+    except OSError as exc:
+        print(f"error: could not write the report: {exc}", file=sys.stderr)
+        return 2
+
     print_report(report)
     print()
     print(f"Report: {output_path}")

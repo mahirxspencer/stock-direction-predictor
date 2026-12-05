@@ -171,20 +171,24 @@ Intervals resample whole calendar test windows (1,000 rounds) rather than
 individual days. Days inside a fold are serially dependent, and on a given day
 every ticker moves with the same market, so an i.i.d. bootstrap would pretend
 there is more independent evidence than there is and report a narrow interval.
+With 18 calendar blocks the percentile interval is approximate, and is used to
+judge the point estimate rather than to pin a precise bound.
 
 Every AUC interval contains 0.5, and per-ticker AUCs range from 0.486 to 0.523 —
 noise. The models rank next-day direction no better than chance.
 
 The accuracy column is 1.4–2.0 points *below* the majority-class baseline
 (calendar-window intervals on that gap: −0.027…−0.011, −0.023…−0.004, −0.024…−0.003).
-That is a threshold effect, not anti-skill: the models predict up on 50.5–52.6%
-of days while the observed up-rate is 52.6%, so at a fixed 0.5 threshold they
-lean toward the majority direction less often than the base rate does. The
-threshold-free AUC is the number that speaks to skill, and it is at chance.
+That is a threshold effect, not anti-skill: the mean predicted probability of
+an up day is 50.5–52.6% while the observed up-rate is 52.6%, so at a fixed 0.5
+threshold they lean toward the majority direction less often than the base rate
+does. The threshold-free AUC is the number that speaks to skill, and it is at
+chance.
 
 **Conclusion: with these features and this design, no next-day directional
-signal is detectable** — across 17,760 out-of-sample predictions the AUC
-interval sits within ±0.01 of 0.5. Adding estimators will not change that;
+signal is detectable** — across 17,760 out-of-sample predictions every interval
+contains 0.5 and the point estimates sit within 0.006 of it. Adding estimators
+will not change that;
 further work should start by finding information the current features do not
 contain, and should be measured with this harness before it is trusted.
 

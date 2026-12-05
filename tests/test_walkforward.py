@@ -307,3 +307,46 @@ def test_cli_skips_a_ticker_that_cannot_download(artifacts, ohlcv, monkeypatch):
 
     assert report["errors"]["BADTICKER"]
     assert "AAA" in report["folds_per_ticker"]
+
+
+def test_delta_interval_falls_back_to_row_resampling_without_block_labels():
+    truth = [0, 1] * 20
+    rows = _rows(truth, truth, [0.1, 0.9] * 20, [0] * 40)
+
+    summary = wf.summarize(rows)
+
+    assert summary["accuracy_delta_ci95"][0] is not None
+    assert summary["accuracy_delta_ci95"][0] > 0
+
+
+def test_cli_reports_a_write_failure_without_a_traceback(artifacts, ohlcv, monkeypatch, capsys):
+    monkeypatch.setattr(
+        wf, "download_stock_data", lambda ticker, start, end: ohlcv(700, start="2019-01-01")
+    )
+
+    def _unwritable(path, payload):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(wf.storage, "atomic_write_json", _unwritable)
+
+    exit_code = wf.main(
+        [
+            "--tickers",
+            "AAA",
+            "--start",
+            "2019-01-01",
+            "--end",
+            "2022-01-01",
+            "--train-months",
+            "12",
+            "--test-months",
+            "3",
+            "--step-months",
+            "3",
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "could not write the report" in captured.err
+    assert "Traceback" not in captured.err
