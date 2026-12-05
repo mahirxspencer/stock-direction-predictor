@@ -161,23 +161,31 @@ instead of an average of small, noisy test sets.
 Result: 18 folds per ticker over 2015-2026, **17,760 pooled out-of-sample
 predictions per model**.
 
-| model | accuracy | baseline | ROC AUC | 95% CI | reads as |
+| model | accuracy | baseline | Δ accuracy | ROC AUC | 95% CI |
 |---|---|---|---|---|---|
-| logistic regression | 0.502 | 0.521 | 0.499 | 0.490 – 0.507 | no edge |
-| random forest | 0.508 | 0.521 | 0.506 | 0.498 – 0.515 | no edge |
-| gradient boosting | 0.508 | 0.521 | 0.502 | 0.493 – 0.510 | no edge |
+| logistic regression | 0.502 | 0.521 | −0.020 | 0.499 | 0.490 – 0.507 |
+| random forest | 0.508 | 0.521 | −0.014 | 0.506 | 0.498 – 0.514 |
+| gradient boosting | 0.508 | 0.521 | −0.014 | 0.502 | 0.494 – 0.511 |
 
-Every AUC interval contains 0.5, and every model sits *below* the majority-class
-baseline (a gap that is small but statistically significant at this sample size:
-McNemar p = 0.0001 / 0.007 / 0.005). Per-ticker AUCs range from 0.486 to 0.523 —
-noise. In other words, the models rank next-day direction no better than chance
-and are reliably worse than "always predict the majority direction", which is
-what you should expect from indicators derived from past price alone.
+Intervals resample whole `ticker × fold` blocks (1,000 rounds) rather than
+individual days, because days inside a fold are serially dependent and an i.i.d.
+bootstrap would report a falsely narrow interval.
 
-**Conclusion: on this feature set there is no next-day directional signal to
-find.** Adding estimators will not change that. Any further work should start
-by finding information the current features do not contain, and should be
-measured with this same harness before it is trusted.
+Every AUC interval contains 0.5, and per-ticker AUCs range from 0.486 to 0.523 —
+noise. The models rank next-day direction no better than chance.
+
+The accuracy column is 1.4–2.0 points *below* the majority-class baseline
+(fold-cluster intervals on that gap: −0.029…−0.011, −0.023…−0.005, −0.024…−0.003).
+That is a threshold effect, not anti-skill: the models predict up on 50.5–52.6%
+of days while the observed up-rate is 52.6%, so at a fixed 0.5 threshold they
+lean toward the majority direction less often than the base rate does. The
+threshold-free AUC is the number that speaks to skill, and it is at chance.
+
+**Conclusion: with these features and this design, no next-day directional
+signal is detectable** — across 17,760 out-of-sample predictions the AUC
+interval sits within ±0.01 of 0.5. Adding estimators will not change that;
+further work should start by finding information the current features do not
+contain, and should be measured with this harness before it is trusted.
 
 ## Important Modeling Notes
 

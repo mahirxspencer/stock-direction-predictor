@@ -53,6 +53,11 @@ def build_folds(
     """Rolling windows over the observed dates, oldest first."""
     if train_months <= 0 or test_months <= 0 or step_months <= 0:
         raise ValueError("train_months, test_months and step_months must be positive.")
+    if step_months < test_months:
+        raise ValueError(
+            f"step_months ({step_months}) must be at least test_months ({test_months}); "
+            "otherwise test windows overlap and rows are counted twice."
+        )
 
     first = pd.Timestamp(dates.min()).normalize()
     last = pd.Timestamp(dates.max()).normalize()
@@ -169,7 +174,7 @@ def _bootstrap_auc_ci(
     rounds: int = BOOTSTRAP_ROUNDS,
     seed: int = BOOTSTRAP_SEED,
 ) -> tuple[float | None, float | None]:
-    """Percentile bootstrap confidence interval for the pooled AUC."""
+    """Percentile bootstrap over rows, used when rows carry no cluster labels."""
     generator = np.random.default_rng(seed)
     values: list[float] = []
     for _ in range(rounds):
@@ -186,6 +191,78 @@ def _bootstrap_auc_ci(
     return float(low), float(high)
 
 
+def _fold_groups(rows: list[dict[str, Any]]) -> list[np.ndarray]:
+    """Row indices grouped by (ticker, fold), the units that are resampled."""
+    clusters: dict[tuple[str, str], list[int]] = {}
+    for index, row in enumerate(rows):
+        key = (str(row.get("ticker", "")), str(row.get("fold", "")))
+        clusters.setdefault(key, []).append(index)
+    return [np.array(indices, dtype=int) for indices in clusters.values()]
+
+
+def _cluster_bootstrap_auc_ci(
+    rows: list[dict[str, Any]],
+    y: np.ndarray,
+    scores: np.ndarray,
+    rounds: int = BOOTSTRAP_ROUNDS,
+    seed: int = BOOTSTRAP_SEED,
+) -> tuple[float | None, float | None]:
+    """Resample whole folds, not individual days.
+
+    Daily rows inside a fold are serially dependent, so an ordinary bootstrap
+    pretends there is more independent evidence than there is and reports an
+    interval that is too narrow. Resampling the fold clusters keeps each block
+    intact and is the interval used for the verdict.
+    """
+    groups = _fold_groups(rows)
+    if len(groups) < 2:
+        return _bootstrap_auc_ci(y, scores, rounds, seed)
+
+    generator = np.random.default_rng(seed)
+    values: list[float] = []
+    for _ in range(rounds):
+        chosen = generator.integers(0, len(groups), len(groups))
+        sample = np.concatenate([groups[position] for position in chosen])
+        y_sample = y[sample]
+        if len(np.unique(y_sample)) < 2:
+            continue
+        auc = _auc(y_sample, scores[sample])
+        if auc is not None:
+            values.append(auc)
+    if not values:
+        return None, None
+    low, high = np.percentile(values, [2.5, 97.5])
+    return float(low), float(high)
+
+
+def _cluster_bootstrap_delta_ci(
+    rows: list[dict[str, Any]],
+    model_correct: np.ndarray,
+    baseline_correct: np.ndarray,
+    rounds: int = BOOTSTRAP_ROUNDS,
+    seed: int = BOOTSTRAP_SEED,
+) -> tuple[float | None, float | None]:
+    """Fold-cluster interval for accuracy minus baseline accuracy.
+
+    The comparison is paired inside a row (both calls are scored on the same
+    day), so resampling clusters keeps that pairing.
+    """
+    groups = _fold_groups(rows)
+    if len(groups) < 2:
+        return None, None
+
+    generator = np.random.default_rng(seed)
+    values: list[float] = []
+    for _ in range(rounds):
+        chosen = generator.integers(0, len(groups), len(groups))
+        sample = np.concatenate([groups[position] for position in chosen])
+        values.append(
+            float(model_correct[sample].mean() - baseline_correct[sample].mean())
+        )
+    low, high = np.percentile(values, [2.5, 97.5])
+    return float(low), float(high)
+
+
 def _mcnemar_p(model_correct: np.ndarray, baseline_correct: np.ndarray) -> float:
     """Two-sided McNemar test with continuity correction, comparing paired calls."""
     model_only = int(np.sum(model_correct & ~baseline_correct))
@@ -196,10 +273,27 @@ def _mcnemar_p(model_correct: np.ndarray, baseline_correct: np.ndarray) -> float
     return float(math.erfc(math.sqrt(max(chi_squared, 0.0) / 2.0)))
 
 
+def _empty_summary() -> dict[str, Any]:
+    """The summary shape with nothing measured, so printers need no special case."""
+    return {
+        "n": 0,
+        "accuracy": None,
+        "baseline_accuracy": None,
+        "accuracy_delta": None,
+        "accuracy_delta_ci95": [None, None],
+        "auc": None,
+        "auc_ci95": [None, None],
+        "mean_probability": None,
+        "up_rate": None,
+        "mcnemar_p": None,
+        "verdict": "no out-of-sample predictions",
+    }
+
+
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Pool out-of-sample rows into one accuracy/AUC verdict."""
     if not rows:
-        return {"n": 0, "verdict": "no out-of-sample predictions"}
+        return _empty_summary()
 
     y = np.array([row["y_true"] for row in rows], dtype=int)
     prediction = np.array([row["y_pred"] for row in rows], dtype=int)
@@ -217,7 +311,8 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     if auc is None or scores is None:
         auc_low, auc_high = None, None
     else:
-        auc_low, auc_high = _bootstrap_auc_ci(y, scores)
+        auc_low, auc_high = _cluster_bootstrap_auc_ci(rows, y, scores)
+    delta_low, delta_high = _cluster_bootstrap_delta_ci(rows, prediction == y, baseline == y)
     p_value = _mcnemar_p(prediction == y, baseline == y)
 
     verdict = "no evidence of an edge"
@@ -231,8 +326,14 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "accuracy": accuracy,
         "baseline_accuracy": baseline_accuracy,
         "accuracy_delta": accuracy - baseline_accuracy,
+        "accuracy_delta_ci95": [delta_low, delta_high],
         "auc": auc,
         "auc_ci95": [auc_low, auc_high],
+        # Mean predicted P(up) against the observed up-rate: when the first is
+        # far above the second, a fixed 0.5 threshold over-predicts up and the
+        # accuracy gap is calibration, not a worse ranking.
+        "mean_probability": None if scores is None else float(scores.mean()),
+        "up_rate": float(y.mean()),
         "mcnemar_p": p_value,
         "verdict": verdict,
     }
@@ -318,8 +419,16 @@ def print_report(report: dict[str, Any]) -> None:
         print(
             f"{name:22}{summary['n']:>7}{_fmt(summary['accuracy']):>8}"
             f"{_fmt(summary['baseline_accuracy']):>8}{_fmt(summary['auc']):>8}  "
-            f"{_fmt_interval(summary['auc_ci95']):<17}{summary['mcnemar_p']:>11.3f}  "
-            f"{summary['verdict']}"
+            f"{_fmt_interval(summary['auc_ci95']):<17}"
+            f"{_fmt(summary['mcnemar_p']):>11}  {summary['verdict']}"
+        )
+
+    print()
+    print("Accuracy minus baseline, fold-cluster 95% CI:")
+    for name, summary in report["pooled"].items():
+        print(
+            f"  {name:22}{_fmt(summary['accuracy_delta'])} "
+            f"{_fmt_interval(summary['accuracy_delta_ci95'])}"
         )
 
     print()
@@ -356,12 +465,16 @@ def main(argv: list[str] | None = None) -> int:
             args.test_months,
             args.step_months,
         )
-    except (ValueError, FileNotFoundError) as exc:
+    except (ValueError, FileNotFoundError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    if not report["folds_per_ticker"]:
-        print("error: no ticker produced usable data.", file=sys.stderr)
+    if sum(summary["n"] for summary in report["pooled"].values()) == 0:
+        print(
+            "error: no out-of-sample predictions were produced; use a longer range "
+            "or a frame with more price history.",
+            file=sys.stderr,
+        )
         return 2
 
     output_path = config.walkforward_path()

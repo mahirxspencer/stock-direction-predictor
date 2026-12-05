@@ -57,6 +57,13 @@ def test_build_folds_rejects_non_positive_windows():
         wf.build_folds(pd.Series(dates), train_months=0)
 
 
+def test_build_folds_rejects_overlapping_test_windows():
+    dates = pd.bdate_range("2015-01-01", "2021-12-31")
+
+    with pytest.raises(ValueError, match="overlap"):
+        wf.build_folds(pd.Series(dates), train_months=24, test_months=6, step_months=3)
+
+
 def test_run_walk_forward_pools_only_out_of_sample_rows(artifacts, ohlcv):
     frame = _labelled(ohlcv, rows=700)
     folds = wf.build_folds(frame["date"], train_months=12, test_months=3, step_months=3)
@@ -69,6 +76,9 @@ def test_run_walk_forward_pools_only_out_of_sample_rows(artifacts, ohlcv):
         assert all(row["y_pred"] in (0, 1) for row in model_rows)
         assert all(0.0 <= row["y_proba"] <= 1.0 for row in model_rows)
         assert len({row["date"] for row in model_rows}) == len(model_rows)
+        for row in model_rows:
+            fold = folds[row["fold"] - 1]
+            assert fold.test_start <= pd.Timestamp(row["date"]) < fold.test_end
 
 
 def test_embargo_drops_the_last_training_row(artifacts, ohlcv, monkeypatch):
@@ -133,6 +143,79 @@ def test_summarize_handles_rows_without_probabilities():
     assert summary["auc_ci95"] == [None, None]
 
 
+def test_summarize_of_no_rows_keeps_the_full_shape():
+    summary = wf.summarize([])
+
+    assert summary["n"] == 0
+    assert summary["accuracy"] is None
+    assert summary["auc_ci95"] == [None, None]
+    assert summary["accuracy_delta_ci95"] == [None, None]
+    assert summary["verdict"] == "no out-of-sample predictions"
+
+
+def test_delta_interval_is_positive_when_the_model_beats_the_baseline():
+    rows = []
+    for fold in range(1, 6):
+        for index in range(40):
+            truth = index % 2
+            rows.append(
+                {
+                    "ticker": "AAA",
+                    "fold": fold,
+                    "y_true": truth,
+                    "y_pred": truth,
+                    "y_proba": 0.5 + 0.4 * truth,
+                    "baseline": 0,
+                }
+            )
+
+    summary = wf.summarize(rows)
+
+    assert summary["accuracy_delta"] == pytest.approx(0.5)
+    assert summary["accuracy_delta_ci95"][0] > 0
+
+
+def test_a_report_with_no_predictions_prints_instead_of_crashing():
+    report = {
+        "start": "2020-01-01",
+        "end": "2020-06-01",
+        "train_months": 36,
+        "test_months": 6,
+        "step_months": 6,
+        "tickers": ["AAA"],
+        "errors": {},
+        "folds_per_ticker": {"AAA": 0},
+        "pooled": {name: wf.summarize([]) for name in config.MODEL_NAMES},
+        "per_ticker": {},
+    }
+
+    wf.print_report(report)
+
+
+def test_cluster_bootstrap_resamples_whole_folds():
+    rows = []
+    for fold in range(1, 6):
+        for index in range(40):
+            truth = index % 2
+            rows.append(
+                {
+                    "ticker": "AAA",
+                    "fold": fold,
+                    "y_true": truth,
+                    "y_pred": truth,
+                    "y_proba": 0.5 + 0.4 * truth,
+                    "baseline": 0,
+                }
+            )
+    y = np.array([row["y_true"] for row in rows])
+    scores = np.array([row["y_proba"] for row in rows])
+
+    low, high = wf._cluster_bootstrap_auc_ci(rows, y, scores, rounds=200)
+
+    assert low is not None and high is not None
+    assert low <= wf._auc(y, scores) <= high
+
+
 def test_mcnemar_p_matches_the_chi_square_approximation():
     model_correct = np.array([True] * 10)
     baseline_correct = np.array([False] * 10)
@@ -180,6 +263,17 @@ def test_cli_writes_a_strict_json_report(artifacts, ohlcv, monkeypatch):
     assert report["folds_per_ticker"]["AAA"] >= 1
     assert report["pooled"]["random_forest"]["n"] > 0
     assert report["pooled"]["random_forest"]["verdict"]
+
+
+def test_cli_exits_two_without_writing_when_no_fold_is_usable(artifacts, ohlcv, monkeypatch):
+    monkeypatch.setattr(
+        wf, "download_stock_data", lambda ticker, start, end: ohlcv(120, start="2020-01-01")
+    )
+
+    exit_code = wf.main(["--tickers", "AAA", "--start", "2020-01-01", "--end", "2021-01-01"])
+
+    assert exit_code == 2
+    assert not config.walkforward_path().exists()
 
 
 def test_cli_skips_a_ticker_that_cannot_download(artifacts, ohlcv, monkeypatch):
