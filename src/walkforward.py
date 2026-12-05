@@ -129,6 +129,7 @@ def run_walk_forward(
                     {
                         "ticker": ticker,
                         "fold": index,
+                        "test_start": str(fold.test_start.date()),
                         "date": str(pd.Timestamp(row_date).date()),
                         "y_true": int(truth),
                         "y_pred": int(prediction),
@@ -192,10 +193,15 @@ def _bootstrap_auc_ci(
 
 
 def _fold_groups(rows: list[dict[str, Any]]) -> list[np.ndarray]:
-    """Row indices grouped by (ticker, fold), the units that are resampled."""
-    clusters: dict[tuple[str, str], list[int]] = {}
+    """Row indices grouped by calendar test window, the units that are resampled.
+
+    Clustering by (ticker, fold) would treat two simultaneous folds as
+    independent evidence, but on a given day every ticker moves with the same
+    market, so the block that has to be resampled is the period, not the pair.
+    """
+    clusters: dict[str, list[int]] = {}
     for index, row in enumerate(rows):
-        key = (str(row.get("ticker", "")), str(row.get("fold", "")))
+        key = str(row.get("test_start") or row.get("fold", ""))
         clusters.setdefault(key, []).append(index)
     return [np.array(indices, dtype=int) for indices in clusters.values()]
 

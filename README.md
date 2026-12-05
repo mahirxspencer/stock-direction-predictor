@@ -163,19 +163,20 @@ predictions per model**.
 
 | model | accuracy | baseline | Δ accuracy | ROC AUC | 95% CI |
 |---|---|---|---|---|---|
-| logistic regression | 0.502 | 0.521 | −0.020 | 0.499 | 0.490 – 0.507 |
-| random forest | 0.508 | 0.521 | −0.014 | 0.506 | 0.498 – 0.514 |
-| gradient boosting | 0.508 | 0.521 | −0.014 | 0.502 | 0.494 – 0.511 |
+| logistic regression | 0.502 | 0.521 | −0.020 | 0.499 | 0.490 – 0.508 |
+| random forest | 0.508 | 0.521 | −0.014 | 0.506 | 0.498 – 0.515 |
+| gradient boosting | 0.508 | 0.521 | −0.014 | 0.502 | 0.491 – 0.514 |
 
-Intervals resample whole `ticker × fold` blocks (1,000 rounds) rather than
-individual days, because days inside a fold are serially dependent and an i.i.d.
-bootstrap would report a falsely narrow interval.
+Intervals resample whole calendar test windows (1,000 rounds) rather than
+individual days. Days inside a fold are serially dependent, and on a given day
+every ticker moves with the same market, so an i.i.d. bootstrap would pretend
+there is more independent evidence than there is and report a narrow interval.
 
 Every AUC interval contains 0.5, and per-ticker AUCs range from 0.486 to 0.523 —
 noise. The models rank next-day direction no better than chance.
 
 The accuracy column is 1.4–2.0 points *below* the majority-class baseline
-(fold-cluster intervals on that gap: −0.029…−0.011, −0.023…−0.005, −0.024…−0.003).
+(calendar-window intervals on that gap: −0.027…−0.011, −0.023…−0.004, −0.024…−0.003).
 That is a threshold effect, not anti-skill: the models predict up on 50.5–52.6%
 of days while the observed up-rate is 52.6%, so at a fixed 0.5 threshold they
 lean toward the majority direction less often than the base rate does. The

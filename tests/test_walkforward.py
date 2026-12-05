@@ -79,6 +79,7 @@ def test_run_walk_forward_pools_only_out_of_sample_rows(artifacts, ohlcv):
         for row in model_rows:
             fold = folds[row["fold"] - 1]
             assert fold.test_start <= pd.Timestamp(row["date"]) < fold.test_end
+            assert row["test_start"] == str(fold.test_start.date())
 
 
 def test_embargo_drops_the_last_training_row(artifacts, ohlcv, monkeypatch):
@@ -190,6 +191,22 @@ def test_a_report_with_no_predictions_prints_instead_of_crashing():
     }
 
     wf.print_report(report)
+
+
+def test_simultaneous_folds_in_different_tickers_share_a_cluster():
+    rows = [
+        {"ticker": ticker, "fold": 1, "test_start": "2020-01-01", "y_true": 1}
+        for ticker in ("AAA", "BBB")
+    ]
+    rows += [
+        {"ticker": ticker, "fold": 2, "test_start": "2020-07-01", "y_true": 0}
+        for ticker in ("AAA", "BBB")
+    ]
+
+    groups = wf._fold_groups(rows)
+
+    assert len(groups) == 2
+    assert sorted(len(group) for group in groups) == [2, 2]
 
 
 def test_cluster_bootstrap_resamples_whole_folds():
