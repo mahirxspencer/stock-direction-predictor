@@ -42,7 +42,7 @@ from .study import (
     run_cli,
     run_tickers,
 )
-from .validation import MIN_TEST_ROWS, MIN_TRAIN_ROWS, Fold, cluster_bootstrap
+from .validation import MIN_FOLD_TEST_ROWS, MIN_TRAIN_ROWS, Fold, cluster_bootstrap
 
 TARGET = "magnitude"
 # Rolling range volatility, added to the shared features so the models can
@@ -126,7 +126,7 @@ def run_walk_forward(
             (frame["date"] >= fold.train_start) & (frame["date"] < fold.train_end)
         ]
         test = frame[(frame["date"] >= fold.test_start) & (frame["date"] < fold.test_end)]
-        if len(train) < MIN_TRAIN_ROWS or len(test) < MIN_TEST_ROWS:
+        if len(train) < MIN_TRAIN_ROWS or len(test) < MIN_FOLD_TEST_ROWS:
             skipped.append(
                 f"fold {index}: {len(train)} train / {len(test)} test rows, below the minimum"
             )

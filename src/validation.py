@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 MIN_TRAIN_ROWS = 100
-MIN_TEST_ROWS = 20
+MIN_FOLD_TEST_ROWS = 20
 BOOTSTRAP_ROUNDS = 1000
 BOOTSTRAP_SEED = 42
 
@@ -39,7 +39,11 @@ def build_folds(
     test_months: int = 6,
     step_months: int = 6,
 ) -> list[Fold]:
-    """Rolling windows over the observed dates, oldest first."""
+    """Rolling windows over the observed dates, oldest first.
+
+    An empty series has no windows and returns an empty list; a caller with no
+    rows to fold has a data problem to explain, not a crash to hand the user.
+    """
     if train_months <= 0 or test_months <= 0 or step_months <= 0:
         raise ValueError("train_months, test_months and step_months must be positive.")
     if step_months < test_months:
@@ -47,6 +51,9 @@ def build_folds(
             f"step_months ({step_months}) must be at least test_months ({test_months}); "
             "otherwise test windows overlap and rows are counted twice."
         )
+
+    if len(dates) == 0:
+        return []
 
     first = pd.Timestamp(dates.min()).normalize()
     last = pd.Timestamp(dates.max()).normalize()
@@ -95,8 +102,10 @@ def cluster_bootstrap(
 
     Daily rows inside a block are serially dependent, and simultaneous blocks in
     different tickers move with the same market, so resampling individual rows
-    would pretend there is more independent evidence than there is. When rows
-    carry no block labels at all the sample falls back to resampling rows.
+    would pretend there is more independent evidence than there is. With fewer
+    than two blocks (no labels at all, or a single test window) the sample falls
+    back to resampling rows, which understates the uncertainty; read such an
+    interval as indicative only.
 
     A study with 18 calendar blocks has too few for an exact interval, so this
     percentile interval is approximate; it is used to judge the point estimate,

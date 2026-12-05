@@ -62,6 +62,16 @@ def run_tickers[RowsT](
             errors[requested] = str(exc)
             continue
 
+        if frame.empty:
+            # Feature engineering returns an empty frame for short history on
+            # purpose. Say so here: there are no dates to fold, and a traceback
+            # from the fold builder would read as a crash rather than a range
+            # that is too short.
+            errors[requested] = (
+                "no usable rows after feature engineering; widen the date range"
+            )
+            continue
+
         folds = build_folds(frame["date"], train_months, test_months, step_months)
         rows, skipped = run_fold(frame, folds, ticker)
         runs.append(TickerRun(ticker=ticker, folds=folds, rows=rows, skipped=skipped))

@@ -72,7 +72,7 @@ The original plan framed this as "engineered 20+ indicators and trained
 leakage-aware models". True, and unremarkable on its own. The stronger claim is
 the one the repo can now support: built a walk-forward harness, used it to
 measure that technical indicators carry no next-day directional signal (AUC
-0.500, every 95% interval spanning chance), then reused it to show that
+0.499–0.506, every 95% interval spanning chance), then reused it to show that
 next-day magnitude *is* predictable, that most of it is simple volatility
 persistence, and that a linear model adds only a small, consistent error
 improvement on top. Reporting both a null and a positive result is harder to

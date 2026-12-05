@@ -65,6 +65,10 @@ def test_build_folds_rejects_overlapping_test_windows():
         validation.build_folds(pd.Series(dates), train_months=24, test_months=6, step_months=3)
 
 
+def test_build_folds_returns_nothing_for_an_empty_date_series():
+    assert validation.build_folds(pd.Series([], dtype="datetime64[ns]")) == []
+
+
 def test_run_walk_forward_pools_only_out_of_sample_rows(artifacts, ohlcv):
     frame = _labelled(ohlcv, rows=700)
     folds = validation.build_folds(frame["date"], train_months=12, test_months=3, step_months=3)
@@ -291,6 +295,22 @@ def test_cli_exits_two_without_writing_when_no_fold_is_usable(artifacts, ohlcv, 
     exit_code = wf.main(["--tickers", "AAA", "--start", "2020-01-01", "--end", "2021-01-01"])
 
     assert exit_code == 2
+    assert not config.walkforward_path().exists()
+
+
+def test_cli_explains_a_frame_with_no_usable_rows(artifacts, ohlcv, monkeypatch, capsys):
+    # Feature engineering turns short history into an empty frame, so the fold
+    # builder sees no dates at all; the CLI has to explain that, not raise.
+    monkeypatch.setattr(
+        wf, "download_stock_data", lambda ticker, start, end: ohlcv(20, start="2020-01-01")
+    )
+
+    exit_code = wf.main(["--tickers", "AAA", "--start", "2020-01-01", "--end", "2021-01-01"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "AAA" in captured.err
+    assert "no usable rows" in captured.err
     assert not config.walkforward_path().exists()
 
 

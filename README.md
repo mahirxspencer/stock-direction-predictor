@@ -271,8 +271,9 @@ Random splitting can leak future information into the training set and make the 
 
 The models are intentionally simple benchmarks. On the sample AAPL run they do
 not beat the majority-class baseline, and ROC AUC is below 0.5. The walk-forward
-study above repeats that finding across eight tickers and eighteen folds, so
-treat the prediction as a demo of the pipeline rather than a trading signal.
+study above finds the same absence of skill across eight tickers and eighteen
+folds — AUC within 0.006 of 0.5, every interval spanning it — so treat the
+prediction as a demo of the pipeline rather than a trading signal.
 
 ## Run the Streamlit Dashboard
 

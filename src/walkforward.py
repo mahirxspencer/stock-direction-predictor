@@ -32,7 +32,7 @@ from .study import (
 from .validation import (
     BOOTSTRAP_ROUNDS,
     BOOTSTRAP_SEED,
-    MIN_TEST_ROWS,
+    MIN_FOLD_TEST_ROWS,
     MIN_TRAIN_ROWS,
     Fold,
     cluster_bootstrap,
@@ -54,7 +54,7 @@ def run_walk_forward(
         test = feature_df[
             (feature_df["date"] >= fold.test_start) & (feature_df["date"] < fold.test_end)
         ]
-        if len(train) < MIN_TRAIN_ROWS or len(test) < MIN_TEST_ROWS:
+        if len(train) < MIN_TRAIN_ROWS or len(test) < MIN_FOLD_TEST_ROWS:
             skipped.append(
                 f"fold {index}: {len(train)} train / {len(test)} test rows, below the minimum"
             )
