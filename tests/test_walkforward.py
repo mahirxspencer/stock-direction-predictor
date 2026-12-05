@@ -6,8 +6,9 @@ import pandas as pd
 import pytest
 from sklearn.metrics import roc_auc_score
 
+import src.study as study
 import src.walkforward as wf
-from src import config
+from src import config, validation
 from src.features import add_features
 from src.models import build_models
 
@@ -39,7 +40,7 @@ def test_the_registry_matches_the_configured_model_names():
 def test_build_folds_are_ordered_disjoint_and_inside_the_data():
     dates = pd.bdate_range("2015-01-01", "2021-12-31")
 
-    folds = wf.build_folds(pd.Series(dates), train_months=24, test_months=6, step_months=6)
+    folds = validation.build_folds(pd.Series(dates), train_months=24, test_months=6, step_months=6)
 
     assert len(folds) >= 4
     assert folds[0].train_start == dates.min().normalize()
@@ -54,19 +55,19 @@ def test_build_folds_rejects_non_positive_windows():
     dates = pd.bdate_range("2020-01-01", periods=20)
 
     with pytest.raises(ValueError, match="positive"):
-        wf.build_folds(pd.Series(dates), train_months=0)
+        validation.build_folds(pd.Series(dates), train_months=0)
 
 
 def test_build_folds_rejects_overlapping_test_windows():
     dates = pd.bdate_range("2015-01-01", "2021-12-31")
 
     with pytest.raises(ValueError, match="overlap"):
-        wf.build_folds(pd.Series(dates), train_months=24, test_months=6, step_months=3)
+        validation.build_folds(pd.Series(dates), train_months=24, test_months=6, step_months=3)
 
 
 def test_run_walk_forward_pools_only_out_of_sample_rows(artifacts, ohlcv):
     frame = _labelled(ohlcv, rows=700)
-    folds = wf.build_folds(frame["date"], train_months=12, test_months=3, step_months=3)
+    folds = validation.build_folds(frame["date"], train_months=12, test_months=3, step_months=3)
 
     rows, skipped = wf.run_walk_forward(frame, folds, "AAA")
 
@@ -84,7 +85,7 @@ def test_run_walk_forward_pools_only_out_of_sample_rows(artifacts, ohlcv):
 
 def test_embargo_drops_the_last_training_row(artifacts, ohlcv, monkeypatch):
     frame = _labelled(ohlcv, rows=400)
-    folds = wf.build_folds(frame["date"], train_months=12, test_months=3, step_months=3)
+    folds = validation.build_folds(frame["date"], train_months=12, test_months=3, step_months=3)
     seen: list[int] = []
 
     class _Recorder:
@@ -203,7 +204,7 @@ def test_simultaneous_folds_in_different_tickers_share_a_cluster():
         for ticker in ("AAA", "BBB")
     ]
 
-    groups = wf._fold_groups(rows)
+    groups = validation.fold_groups(rows)
 
     assert len(groups) == 2
     assert sorted(len(group) for group in groups) == [2, 2]
@@ -327,7 +328,7 @@ def test_cli_reports_a_write_failure_without_a_traceback(artifacts, ohlcv, monke
     def _unwritable(path, payload):
         raise OSError("disk full")
 
-    monkeypatch.setattr(wf.storage, "atomic_write_json", _unwritable)
+    monkeypatch.setattr(study.storage, "atomic_write_json", _unwritable)
 
     exit_code = wf.main(
         [

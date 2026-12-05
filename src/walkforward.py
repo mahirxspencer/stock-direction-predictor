@@ -15,72 +15,25 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from . import config, storage
+from . import config
 from .data_loader import download_stock_data
 from .features import add_features, get_feature_columns
 from .models import build_models
-
-DEFAULT_TICKERS = ("AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "JPM", "XOM", "JNJ")
-MIN_TRAIN_ROWS = 100
-MIN_TEST_ROWS = 20
-BOOTSTRAP_ROUNDS = 1000
-BOOTSTRAP_SEED = 42
-
-
-@dataclass(frozen=True)
-class Fold:
-    """One train/test window; the end dates are exclusive."""
-
-    train_start: pd.Timestamp
-    train_end: pd.Timestamp
-    test_start: pd.Timestamp
-    test_end: pd.Timestamp
-
-
-def build_folds(
-    dates: pd.Series | pd.DatetimeIndex,
-    train_months: int = 36,
-    test_months: int = 6,
-    step_months: int = 6,
-) -> list[Fold]:
-    """Rolling windows over the observed dates, oldest first."""
-    if train_months <= 0 or test_months <= 0 or step_months <= 0:
-        raise ValueError("train_months, test_months and step_months must be positive.")
-    if step_months < test_months:
-        raise ValueError(
-            f"step_months ({step_months}) must be at least test_months ({test_months}); "
-            "otherwise test windows overlap and rows are counted twice."
-        )
-
-    first = pd.Timestamp(dates.min()).normalize()
-    last = pd.Timestamp(dates.max()).normalize()
-    after_last = last + pd.Timedelta(days=1)
-
-    folds: list[Fold] = []
-    train_start = first
-    while True:
-        train_end = train_start + pd.DateOffset(months=train_months)
-        if train_end > after_last:
-            break
-        test_end = min(train_end + pd.DateOffset(months=test_months), after_last)
-        folds.append(
-            Fold(
-                train_start=train_start,
-                train_end=train_end,
-                test_start=train_end,
-                test_end=test_end,
-            )
-        )
-        train_start = train_start + pd.DateOffset(months=step_months)
-    return folds
+from .study import finish_study, parse_study_args, run_tickers
+from .validation import (
+    BOOTSTRAP_ROUNDS,
+    BOOTSTRAP_SEED,
+    MIN_TEST_ROWS,
+    MIN_TRAIN_ROWS,
+    Fold,
+    cluster_bootstrap,
+)
 
 
 def run_walk_forward(
@@ -169,55 +122,6 @@ def _auc(y: np.ndarray, scores: np.ndarray) -> float | None:
         return None
     ranks = _average_ranks(scores)
     return float((ranks[positives].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg))
-
-
-def _fold_groups(rows: list[dict[str, Any]]) -> list[np.ndarray]:
-    """Row indices grouped by calendar test window, the units that are resampled.
-
-    Clustering by (ticker, fold) would treat two simultaneous folds as
-    independent evidence, but on a given day every ticker moves with the same
-    market, so the block that has to be resampled is the period, not the pair.
-    """
-    clusters: dict[str, list[int]] = {}
-    for index, row in enumerate(rows):
-        key = str(row.get("test_start") or row.get("fold", ""))
-        clusters.setdefault(key, []).append(index)
-    return [np.array(indices, dtype=int) for indices in clusters.values()]
-
-
-def cluster_bootstrap(
-    rows: list[dict[str, Any]],
-    statistic: Callable[[np.ndarray], float | None],
-    rounds: int = BOOTSTRAP_ROUNDS,
-    seed: int = BOOTSTRAP_SEED,
-) -> tuple[float | None, float | None]:
-    """Percentile interval from resampling whole calendar blocks.
-
-    Daily rows inside a block are serially dependent, and simultaneous blocks in
-    different tickers move with the same market, so resampling individual rows
-    would pretend there is more independent evidence than there is. When rows
-    carry no block labels at all the sample falls back to resampling rows.
-
-    The study has 18 calendar blocks, so this percentile interval is approximate
-    rather than exact; it is used to judge the point estimate, not to pin a
-    precise bound.
-    """
-    groups = _fold_groups(rows)
-    generator = np.random.default_rng(seed)
-    values: list[float] = []
-    for _ in range(rounds):
-        if len(groups) >= 2:
-            chosen = generator.integers(0, len(groups), len(groups))
-            sample = np.concatenate([groups[position] for position in chosen])
-        else:
-            sample = generator.integers(0, len(rows), len(rows))
-        value = statistic(sample)
-        if value is not None:
-            values.append(value)
-    if not values:
-        return None, None
-    low, high = np.percentile(values, [2.5, 97.5])
-    return float(low), float(high)
 
 
 def _cluster_bootstrap_auc_ci(
@@ -333,6 +237,11 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return summary
 
 
+def _build_feature_frame(raw_df: pd.DataFrame) -> pd.DataFrame:
+    """Features known at each day, with the next-day direction as the label."""
+    return add_features(raw_df).dropna(subset=["target"]).reset_index(drop=True)
+
+
 def run_study(
     tickers: list[str],
     start: str,
@@ -342,29 +251,32 @@ def run_study(
     step_months: int = 6,
 ) -> dict[str, Any]:
     """Run the study across tickers and return the pooled report."""
+    runs, errors = run_tickers(
+        tickers,
+        start,
+        end,
+        train_months,
+        test_months,
+        step_months,
+        download=download_stock_data,
+        build_frame=_build_feature_frame,
+        run_fold=run_walk_forward,
+    )
+
     pooled: dict[str, list[dict[str, Any]]] = {name: [] for name in config.MODEL_NAMES}
     per_ticker: dict[str, Any] = {}
     folds_per_ticker: dict[str, int] = {}
-    errors: dict[str, str] = {}
 
-    for requested in tickers:
-        try:
-            ticker = storage.normalize_ticker(requested)
-            raw_df = download_stock_data(ticker, start, end)
-            feature_df = add_features(raw_df).dropna(subset=["target"]).reset_index(drop=True)
-        except (ValueError, FileNotFoundError, OSError) as exc:
-            errors[requested] = str(exc)
-            continue
-
-        folds = build_folds(feature_df["date"], train_months, test_months, step_months)
-        folds_per_ticker[ticker] = len(folds)
-        rows, skipped = run_walk_forward(feature_df, folds, ticker)
-        per_ticker[ticker] = {
-            "folds": len(folds),
-            "skipped": skipped,
-            "models": {name: summarize(model_rows) for name, model_rows in rows.items()},
+    for run in runs:
+        folds_per_ticker[run.ticker] = len(run.folds)
+        per_ticker[run.ticker] = {
+            "folds": len(run.folds),
+            "skipped": run.skipped,
+            "models": {
+                name: summarize(model_rows) for name, model_rows in run.rows.items()
+            },
         }
-        for name, model_rows in rows.items():
+        for name, model_rows in run.rows.items():
             pooled.setdefault(name, []).extend(model_rows)
 
     return {
@@ -436,16 +348,7 @@ def print_report(report: dict[str, Any]) -> None:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Walk-forward validation of the direction models."
-    )
-    parser.add_argument("--tickers", nargs="+", default=list(DEFAULT_TICKERS))
-    parser.add_argument("--start", default="2015-01-01", help="First date to download")
-    parser.add_argument("--end", default=str(date.today()), help="Last date to download")
-    parser.add_argument("--train-months", type=int, default=36)
-    parser.add_argument("--test-months", type=int, default=6)
-    parser.add_argument("--step-months", type=int, default=6)
-    return parser.parse_args(argv)
+    return parse_study_args("Walk-forward validation of the direction models.", argv)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -471,17 +374,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    output_path = config.walkforward_path()
-    try:
-        storage.atomic_write_json(output_path, report)
-    except OSError as exc:
-        print(f"error: could not write the report: {exc}", file=sys.stderr)
-        return 2
-
-    print_report(report)
-    print()
-    print(f"Report: {output_path}")
-    return 0
+    return finish_study(report, config.walkforward_path(), print_report)
 
 
 if __name__ == "__main__":

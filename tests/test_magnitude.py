@@ -6,7 +6,8 @@ import pandas as pd
 import pytest
 
 import src.magnitude as mag
-from src import config
+import src.study as study
+from src import config, validation
 
 
 def _varying(ohlcv, rows: int = 700, seed: int = 11) -> pd.DataFrame:
@@ -223,7 +224,7 @@ def test_comparison_verdict_covers_every_combination(interval, expected):
 
 def test_embargo_drops_the_last_training_row(artifacts, ohlcv, monkeypatch):
     frame = mag.build_magnitude_frame(_varying(ohlcv, rows=400))
-    folds = mag.build_folds(frame["date"], train_months=12, test_months=3, step_months=3)
+    folds = validation.build_folds(frame["date"], train_months=12, test_months=3, step_months=3)
     seen: list[int] = []
 
     class _Recorder:
@@ -317,7 +318,7 @@ def test_cli_reports_a_write_failure_without_a_traceback(
     def _unwritable(path, payload):
         raise OSError("disk full")
 
-    monkeypatch.setattr(mag.storage, "atomic_write_json", _unwritable)
+    monkeypatch.setattr(study.storage, "atomic_write_json", _unwritable)
 
     exit_code = mag.main(
         [

@@ -16,8 +16,8 @@ Three design choices matter for honesty:
   it, not about a feature they never saw.
 * Only the error difference gets an interval. Rank win counts are descriptive.
 
-Folds, embargo, pooling and calendar-block intervals are the direction study's,
-so the two studies differ only in their target.
+Folds, embargo and calendar-block intervals come from the shared validation
+module, so the two studies differ only in their target.
 """
 
 from __future__ import annotations
@@ -25,25 +25,19 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from statistics import mean
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from . import config, storage
+from . import config
 from .data_loader import download_stock_data
 from .features import add_features, get_feature_columns
 from .models import build_regressors
-from .walkforward import (
-    DEFAULT_TICKERS,
-    MIN_TEST_ROWS,
-    MIN_TRAIN_ROWS,
-    Fold,
-    build_folds,
-    cluster_bootstrap,
-)
+from .study import finish_study, parse_study_args, run_tickers
+from .validation import MIN_TEST_ROWS, MIN_TRAIN_ROWS, Fold, cluster_bootstrap
 
 TARGET = "magnitude"
 # Rolling range volatility, added to the shared features so the models can
@@ -202,15 +196,12 @@ def _rank_range(ranks: list[float]) -> list[float | None]:
 
 
 def _ticker_summary(
-    groups: dict[tuple[str, int], list[dict[str, Any]]], key: str, ticker: str
+    groups: dict[tuple[str, int], list[dict[str, Any]]], key: str
 ) -> dict[str, Any]:
     """One ticker's error and rank skill averaged over its test windows."""
-    ticker_groups = {
-        pair: subset for pair, subset in groups.items() if pair[0] == ticker
-    }
-    ticker_rows = [row for subset in ticker_groups.values() for row in subset]
+    ticker_rows = [row for subset in groups.values() for row in subset]
     actual, predicted = _arrays(ticker_rows, key)
-    ranks = _window_ranks(ticker_groups, key)
+    ranks = _window_ranks(groups, key)
     return {
         "n": len(ticker_rows),
         "mae": float(np.abs(predicted - actual).mean()),
@@ -238,8 +229,9 @@ def _empty_predictor() -> dict[str, Any]:
 
 def summarize_predictor(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
     """Pool the error, but average rank skill over test windows."""
+    summary = _empty_predictor()
     if not rows:
-        return _empty_predictor()
+        return summary
 
     actual, predicted = _arrays(rows, key)
     error = np.abs(predicted - actual)
@@ -247,10 +239,13 @@ def summarize_predictor(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
 
     groups = _groups(rows)
     ranks = _window_ranks(groups, key)
+    by_ticker: dict[str, dict[tuple[str, int], list[dict[str, Any]]]] = {}
+    for pair, subset in groups.items():
+        by_ticker.setdefault(pair[0], {})[pair] = subset
 
     per_ticker = {
-        ticker: _ticker_summary(groups, key, ticker)
-        for ticker in sorted({ticker for ticker, _ in groups})
+        ticker: _ticker_summary(subset_groups, key)
+        for ticker, subset_groups in sorted(by_ticker.items())
     }
     pooled_ranks = [
         stats["rank_pooled"]
@@ -258,16 +253,19 @@ def summarize_predictor(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
         if stats["rank_pooled"] is not None
     ]
 
-    return {
-        "n": len(rows),
-        "mae": float(error.mean()),
-        "mae_ci95": [mae_low, mae_high],
-        "rank_mean": float(mean(ranks)) if ranks else None,
-        "rank_range": _rank_range(ranks),
-        "windows": len(ranks),
-        "rank_pooled": float(mean(pooled_ranks)) if pooled_ranks else None,
-        "per_ticker": per_ticker,
-    }
+    summary.update(
+        {
+            "n": len(rows),
+            "mae": float(error.mean()),
+            "mae_ci95": [mae_low, mae_high],
+            "rank_mean": float(mean(ranks)) if ranks else None,
+            "rank_range": _rank_range(ranks),
+            "windows": len(ranks),
+            "rank_pooled": float(mean(pooled_ranks)) if pooled_ranks else None,
+            "per_ticker": per_ticker,
+        }
+    )
+    return summary
 
 
 def _comparison_verdict(mae_interval: list[float | None], baseline: str) -> str:
@@ -280,6 +278,19 @@ def _comparison_verdict(mae_interval: list[float | None], baseline: str) -> str:
     return f"no error difference from {baseline}"
 
 
+def _empty_comparison(baseline: str) -> dict[str, Any]:
+    """The comparison shape with nothing measured, so callers need no special case."""
+    return {
+        "baseline": baseline,
+        "mae_improvement": None,
+        "mae_improvement_ci95": [None, None],
+        "mae_windows_better": "0/0",
+        "rank_gain_mean": None,
+        "rank_windows_better": "0/0",
+        "verdict": "no out-of-sample predictions",
+    }
+
+
 def compare_with_baseline(
     rows: list[dict[str, Any]], key: str, baseline: str
 ) -> dict[str, Any]:
@@ -289,16 +300,9 @@ def compare_with_baseline(
     reported as a mean over test windows and a count of windows improved, because
     a pooled rank correlation would be dominated by window and ticker levels.
     """
+    comparison = _empty_comparison(baseline)
     if not rows:
-        return {
-            "baseline": baseline,
-            "mae_improvement": None,
-            "mae_improvement_ci95": [None, None],
-            "mae_windows_better": "0/0",
-            "rank_gain_mean": None,
-            "rank_windows_better": "0/0",
-            "verdict": "no out-of-sample predictions",
-        }
+        return comparison
 
     actual, predicted = _arrays(rows, key)
     _, reference = _arrays(rows, f"base_{baseline}")
@@ -329,15 +333,17 @@ def compare_with_baseline(
     better_mae = sum(1 for value in error_deltas if value > 0)
     better_rank = sum(1 for value in rank_deltas if value > 0)
 
-    return {
-        "baseline": baseline,
-        "mae_improvement": improvement,
-        "mae_improvement_ci95": [improvement_low, improvement_high],
-        "mae_windows_better": f"{better_mae}/{len(error_deltas)}",
-        "rank_gain_mean": float(mean(rank_deltas)) if rank_deltas else None,
-        "rank_windows_better": f"{better_rank}/{len(rank_deltas)}",
-        "verdict": _comparison_verdict([improvement_low, improvement_high], baseline),
-    }
+    comparison.update(
+        {
+            "mae_improvement": improvement,
+            "mae_improvement_ci95": [improvement_low, improvement_high],
+            "mae_windows_better": f"{better_mae}/{len(error_deltas)}",
+            "rank_gain_mean": float(mean(rank_deltas)) if rank_deltas else None,
+            "rank_windows_better": f"{better_rank}/{len(rank_deltas)}",
+            "verdict": _comparison_verdict([improvement_low, improvement_high], baseline),
+        }
+    )
+    return comparison
 
 
 def _window_summary(subset: list[dict[str, Any]], key: str) -> dict[str, Any]:
@@ -369,21 +375,22 @@ def run_study(
     test_windows: list[dict[str, Any]] = []
     per_ticker: dict[str, Any] = {}
     folds_per_ticker: dict[str, int] = {}
-    errors: dict[str, str] = {}
 
-    for requested in tickers:
-        try:
-            ticker = storage.normalize_ticker(requested)
-            raw_df = download_stock_data(ticker, start, end)
-            frame = build_magnitude_frame(raw_df)
-        except (ValueError, FileNotFoundError, OSError) as exc:
-            errors[requested] = str(exc)
-            continue
+    runs, errors = run_tickers(
+        tickers,
+        start,
+        end,
+        train_months,
+        test_months,
+        step_months,
+        download=download_stock_data,
+        build_frame=build_magnitude_frame,
+        run_fold=run_walk_forward,
+    )
 
-        folds = build_folds(frame["date"], train_months, test_months, step_months)
-        folds_per_ticker[ticker] = len(folds)
-        rows, skipped = run_walk_forward(frame, folds, ticker)
-        ticker_groups = _groups(rows)
+    for run in runs:
+        folds_per_ticker[run.ticker] = len(run.folds)
+        ticker_groups = _groups(run.rows)
         for (window_ticker, fold), subset in sorted(ticker_groups.items()):
             test_windows.append(
                 {
@@ -396,17 +403,17 @@ def run_study(
                     },
                 }
             )
-        per_ticker[ticker] = {
-            "folds": len(folds),
-            "skipped": skipped,
+        per_ticker[run.ticker] = {
+            "folds": len(run.folds),
+            "skipped": run.skipped,
             "predictors": {
-                name: _ticker_summary(ticker_groups, key, ticker)
+                name: _ticker_summary(ticker_groups, key)
                 for name, key in predictor_keys.items()
             }
-            if rows
+            if run.rows
             else {},
         }
-        pooled_rows.extend(rows)
+        pooled_rows.extend(run.rows)
 
     return {
         "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
@@ -503,16 +510,9 @@ def print_report(report: dict[str, Any]) -> None:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Measure how predictable next-day magnitude is, out of sample."
+    return parse_study_args(
+        "Measure how predictable next-day magnitude is, out of sample.", argv
     )
-    parser.add_argument("--tickers", nargs="+", default=list(DEFAULT_TICKERS))
-    parser.add_argument("--start", default="2015-01-01", help="First date to download")
-    parser.add_argument("--end", default=str(date.today()), help="Last date to download")
-    parser.add_argument("--train-months", type=int, default=36)
-    parser.add_argument("--test-months", type=int, default=6)
-    parser.add_argument("--step-months", type=int, default=6)
-    return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -542,17 +542,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    output_path = config.magnitude_path()
-    try:
-        storage.atomic_write_json(output_path, report)
-    except OSError as exc:
-        print(f"error: could not write the report: {exc}", file=sys.stderr)
-        return 2
-
-    print_report(report)
-    print()
-    print(f"Report: {output_path}")
-    return 0
+    return finish_study(report, config.magnitude_path(), print_report)
 
 
 if __name__ == "__main__":
