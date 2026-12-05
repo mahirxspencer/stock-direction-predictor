@@ -1,6 +1,6 @@
 # Stock Price Direction Prediction Using Machine Learning
 
-A clean, portfolio-ready machine learning project that predicts whether a stock's next trading day closes up or down using historical OHLCV data and technical indicators.
+A portfolio machine learning project that tries to predict whether a stock's next trading day closes up or down from historical OHLCV data and technical indicators - and then checks that claim out of sample. The walk-forward study below finds no next-day signal in these features (AUC at chance across 17,760 predictions), so the pipeline and the honest negative result are the deliverable.
 
 > This project is for education and portfolio use only. It is not financial advice.
 
@@ -184,6 +184,9 @@ an up day is 50.5–52.6% while the observed up-rate is 52.6%, so at a fixed 0.5
 threshold they lean toward the majority direction less often than the base rate
 does. The threshold-free AUC is the number that speaks to skill, and it is at
 chance.
+
+The command above is the one that produced this table; it rewrites
+`reports/walkforward.json`, which is gitignored like the rest of `reports/`.
 
 **Conclusion: with these features and this design, no next-day directional
 signal is detectable** — across 17,760 out-of-sample predictions every interval

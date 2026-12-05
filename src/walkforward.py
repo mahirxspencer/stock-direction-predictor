@@ -311,22 +311,26 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     elif p_value < 0.05 and accuracy > baseline_accuracy:
         verdict = "possible edge (beats the baseline, McNemar p < 0.05)"
 
-    return {
-        "n": len(rows),
-        "accuracy": accuracy,
-        "baseline_accuracy": baseline_accuracy,
-        "accuracy_delta": accuracy - baseline_accuracy,
-        "accuracy_delta_ci95": [delta_low, delta_high],
-        "auc": auc,
-        "auc_ci95": [auc_low, auc_high],
-        # Mean predicted P(up) against the observed up-rate: when the first is
-        # far above the second, a fixed 0.5 threshold over-predicts up and the
-        # accuracy gap is calibration, not a worse ranking.
-        "mean_probability": None if scores is None else float(scores.mean()),
-        "up_rate": float(y.mean()),
-        "mcnemar_p": p_value,
-        "verdict": verdict,
-    }
+    summary = _empty_summary()
+    summary.update(
+        {
+            "n": len(rows),
+            "accuracy": accuracy,
+            "baseline_accuracy": baseline_accuracy,
+            "accuracy_delta": accuracy - baseline_accuracy,
+            "accuracy_delta_ci95": [delta_low, delta_high],
+            "auc": auc,
+            "auc_ci95": [auc_low, auc_high],
+            # Mean predicted P(up) against the observed up-rate: when the first
+            # is far above the second, a fixed 0.5 threshold over-predicts up
+            # and the accuracy gap is calibration, not a worse ranking.
+            "mean_probability": None if scores is None else float(scores.mean()),
+            "up_rate": float(y.mean()),
+            "mcnemar_p": p_value,
+            "verdict": verdict,
+        }
+    )
+    return summary
 
 
 def run_study(
@@ -338,7 +342,7 @@ def run_study(
     step_months: int = 6,
 ) -> dict[str, Any]:
     """Run the study across tickers and return the pooled report."""
-    pooled: dict[str, list[dict[str, Any]]] = {name: [] for name in build_models()}
+    pooled: dict[str, list[dict[str, Any]]] = {name: [] for name in config.MODEL_NAMES}
     per_ticker: dict[str, Any] = {}
     folds_per_ticker: dict[str, int] = {}
     errors: dict[str, str] = {}
@@ -361,7 +365,7 @@ def run_study(
             "models": {name: summarize(model_rows) for name, model_rows in rows.items()},
         }
         for name, model_rows in rows.items():
-            pooled[name].extend(model_rows)
+            pooled.setdefault(name, []).extend(model_rows)
 
     return {
         "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
