@@ -16,7 +16,7 @@ The pipeline creates indicators such as:
 - RSI
 - MACD
 - volume change
-- target: next-day direction
+- target: next-day direction, plus next-day volatility for the magnitude study
 
 ## Tech Stack
 
@@ -150,7 +150,8 @@ the split forward instead:
 
 ```bash
 python -m src.walkforward --tickers AAPL MSFT GOOGL AMZN NVDA JPM XOM JNJ \
-    --start 2015-01-01 --train-months 36 --test-months 6 --step-months 6
+    --start 2015-01-01 --end 2026-12-04 \
+    --train-months 36 --test-months 6 --step-months 6
 ```
 
 Each fold trains on three years and tests on the next six months, never the
@@ -257,8 +258,8 @@ rather than a significance test.
 predictability is simple volatility persistence.** A regularised linear model
 adds a small, consistent error improvement on top; the tree ensembles add
 nothing. The contrast with direction is the point: the same folds and the same
-estimators go from useless to useful when the target stops asking which way the
-price went.
+three model families go from useless to useful when the target stops asking
+which way the price went.
 
 ## Important Modeling Notes
 

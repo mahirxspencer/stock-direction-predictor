@@ -6,7 +6,8 @@ Both questions this project can answer with daily OHLCV are answered. With
 these features and this design, next-day *direction* is not detectable, and
 next-day *magnitude* is clearly predictable — though most of that
 predictability is simple volatility persistence, which a ridge model only edges
-out. [README.md](README.md) has both tables.
+out. [README.md](README.md) has both tables, and `origin/main` carries the
+whole published history.
 
 ## Built
 
@@ -40,17 +41,15 @@ avoids.
 
 ## What is actually left
 
-Ordered by expected value.
+Nothing is required. Published, measured and reproducible, so these are the
+only directions that would add information rather than polish.
 
-1. **Publish.** Only the first commit is on `origin`; everything since is
-   local. Nothing else on this list makes the project more credible than
-   shipping work that is already done.
-2. **Add market context, only if direction is still the question.** SPY or QQQ
+1. **Add market context, only if direction is still the question.** SPY or QQQ
    return and volatility regime merge in as extra columns; sector breadth and
    cross-sectional ranks need a wider universe and a different design. The
    prior is low: the magnitude study suggests the useful variation is already
    in the price history.
-3. **Stop.** Two measured results, a working pipeline and a reproducible
+2. **Stop.** Two measured results, a working pipeline and a reproducible
    harness is a complete portfolio project. More estimators will not change
    either conclusion.
 
