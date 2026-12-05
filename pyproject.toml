@@ -1,0 +1,30 @@
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".venv", "data", "models", "reports"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "W"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["src"]
+
+[tool.mypy]
+# numpy 2.5's bundled stubs use PEP 695 `type` statements, so mypy must parse
+# them with a 3.12+ target; the project floor is 3.12 for the same reason.
+python_version = "3.12"
+check_untyped_defs = true
+ignore_missing_imports = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_configs = true
+warn_unused_ignores = true
+exclude = ["^tests/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    # Third-party: joblib 1.5 unpickles NumPy arrays with the deprecated shape setter.
+    "ignore:Setting the shape on a NumPy array has been deprecated:DeprecationWarning",
+]

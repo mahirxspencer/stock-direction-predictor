@@ -1,10 +1,12 @@
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .ipynb_checkpoints/
 data/raw/*.csv
 data/processed/*.csv
 models/*.joblib
-reports/*.json
-reports/figures/*.png
+reports/
 .env

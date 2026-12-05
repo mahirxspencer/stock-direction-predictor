@@ -3,6 +3,13 @@ import pandas as pd
 
 
 def compute_rsi(close: pd.Series, window: int = 14) -> pd.Series:
+    """Wilder-style RSI.
+
+    A window with losses but no gains reads 0, a window with gains but no
+    losses reads 100, and a perfectly flat window (no movement at all) reads
+    the neutral 50.  Returning ``NaN`` for the no-loss case used to delete
+    every row of a trending series further down the pipeline.
+    """
     delta = close.diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
@@ -12,6 +19,8 @@ def compute_rsi(close: pd.Series, window: int = 14) -> pd.Series:
 
     rs = avg_gain / avg_loss.replace(0, np.nan)
     rsi = 100 - (100 / (1 + rs))
+    rsi = rsi.mask((avg_loss == 0) & (avg_gain > 0), 100.0)
+    rsi = rsi.mask((avg_loss == 0) & (avg_gain == 0), 50.0)
     return rsi
 
 
@@ -27,7 +36,7 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     required = {"date", "open", "high", "low", "close", "volume"}
     missing = required - set(df.columns)
     if missing:
-        raise ValueError(f"Missing required columns: {missing}")
+        raise ValueError(f"Missing required columns: {sorted(missing)}")
 
     df["date"] = pd.to_datetime(df["date"])
     df = df.sort_values("date").reset_index(drop=True)
@@ -76,11 +85,17 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     df["high_low_range"] = df["high"] / df["low"] - 1
     df["open_close_range"] = df["close"] / df["open"] - 1
 
-    # Next-day target
-    df["target"] = (df["close"].shift(-1) > df["close"]).astype(int)
+    # Next-day target. The final row has no next close, so its target stays
+    # missing: training drops that row, prediction scores it.
+    next_close = df["close"].shift(-1)
+    df["target"] = (next_close > df["close"]).astype(float)
+    df.loc[next_close.isna(), "target"] = np.nan
 
-    # Remove rows with missing feature values and final row with unknown next-day target
-    df = df.dropna().reset_index(drop=True)
+    # A zero-volume day makes pct_change infinite; drop those rows with the
+    # warm-up rows instead of handing infinity to scikit-learn. Only feature
+    # columns are required, so the latest (unlabelled) row survives.
+    df = df.replace([np.inf, -np.inf], np.nan)
+    df = df.dropna(subset=get_feature_columns()).reset_index(drop=True)
 
     return df
 

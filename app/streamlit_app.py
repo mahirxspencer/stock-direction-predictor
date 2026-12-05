@@ -1,22 +1,22 @@
 import json
+import sys
 from datetime import date, timedelta
 from pathlib import Path
 
-import joblib
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
 # Allow imports from project root when running: streamlit run app/streamlit_app.py
-import sys
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.append(str(ROOT))
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
 
-from src.config import MODEL_DIR, REPORT_DIR, FIGURE_DIR
-from src.data_loader import download_stock_data
-from src.features import add_features, get_feature_columns
-from src.train import train_models
-
+from src import config, storage  # noqa: E402
+from src.data_loader import download_stock_data  # noqa: E402
+from src.features import add_features  # noqa: E402
+from src.predict import model_freshness, predict_from_features  # noqa: E402
+from src.train import train_models  # noqa: E402
 
 st.set_page_config(
     page_title="Stock Direction Predictor",
@@ -32,10 +32,9 @@ with st.sidebar:
     ticker = st.text_input("Ticker", value="AAPL").upper().strip()
     start = st.date_input("Start date", value=date.today() - timedelta(days=365 * 5))
     end = st.date_input("End date", value=date.today())
+    model_options = list(config.MODEL_NAMES)
     model_name = st.selectbox(
-        "Model",
-        ["random_forest", "gradient_boosting", "logistic_regression"],
-        index=0,
+        "Model", model_options, index=model_options.index(config.DEFAULT_MODEL)
     )
     train_clicked = st.button("Train / Refresh Model", type="primary")
 
@@ -49,14 +48,6 @@ if start >= end:
     st.stop()
 
 
-def model_file(ticker_value: str, model_value: str) -> Path:
-    return MODEL_DIR / f"{ticker_value}_{model_value}.joblib"
-
-
-def summary_file(ticker_value: str) -> Path:
-    return REPORT_DIR / f"{ticker_value}_training_summary.json"
-
-
 @st.cache_data(show_spinner=False)
 def load_preview_data(ticker_value: str, start_value: str, end_value: str) -> pd.DataFrame:
     raw = download_stock_data(ticker_value, start_value, end_value)
@@ -64,9 +55,13 @@ def load_preview_data(ticker_value: str, start_value: str, end_value: str) -> pd
 
 
 if train_clicked:
-    with st.spinner(f"Training models for {ticker}..."):
-        train_models(ticker, str(start), str(end))
-    st.success("Training complete. Metrics, charts, and models were saved.")
+    try:
+        with st.spinner(f"Training models for {ticker}..."):
+            train_models(ticker, str(start), str(end))
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        st.error(f"Training failed: {exc}")
+    else:
+        st.success("Training complete. Metrics, charts, and models were saved.")
 
 
 try:
@@ -75,9 +70,16 @@ except Exception as exc:
     st.error(f"Could not load data: {exc}")
     st.stop()
 
+if df.empty:
+    st.error(
+        "Not enough price history in that range to build features. "
+        "Widen the date range or try a ticker with more data."
+    )
+    st.stop()
+
 
 latest = df.iloc[-1]
-model_path = model_file(ticker, model_name)
+model_path = config.model_path(ticker, model_name)
 
 col1, col2, col3, col4 = st.columns(4)
 col1.metric("Ticker", ticker)
@@ -94,60 +96,93 @@ ax.set_xlabel("Date")
 ax.set_ylabel("Price")
 ax.legend()
 st.pyplot(fig)
+plt.close(fig)
 
 st.subheader("Latest Prediction")
 
 if not model_path.exists():
     st.info("Train the model first using the sidebar button.")
 else:
-    saved = joblib.load(model_path)
-    model = saved["model"]
-    feature_columns = saved["feature_columns"]
+    try:
+        saved = storage.load_joblib(model_path)
+        result = predict_from_features(
+            saved["model"], saved["feature_columns"], df, ticker, model_name
+        )
 
-    X_latest = latest[feature_columns].to_frame().T
-    prediction = int(model.predict(X_latest)[0])
-    label = "UP" if prediction == 1 else "DOWN"
+        freshness = model_freshness(saved, df["date"].iloc[-1])
+        stale = freshness["known"] and freshness["stale"]
+        if stale:
+            st.warning(
+                f"This model was trained on data through {freshness['trained_through']}, "
+                f"but the latest data runs {freshness['lag_days']:,} days past that "
+                f"({freshness['latest_date']}). Retrain for a prediction about today."
+            )
 
-    if hasattr(model, "predict_proba"):
-        probability_up = float(model.predict_proba(X_latest)[0, 1])
-        st.metric("Predicted next trading-day direction", label, f"Probability up: {probability_up:.2%}")
-    else:
-        st.metric("Predicted next trading-day direction", label)
+        if result["probability_up"] is None:
+            st.metric("Predicted next trading-day direction", result["label"])
+        else:
+            st.metric(
+                "Predicted next trading-day direction",
+                result["label"],
+                f"Probability up: {result['probability_up']:.2%}",
+            )
 
-    st.caption("This prediction is based only on historical price/volume indicators.")
+        if freshness["known"] and not stale:
+            fitted = f" (fitted {saved['trained_at']})" if saved.get("trained_at") else ""
+            st.caption(f"Model trained on data through {freshness['trained_through']}{fitted}.")
+        elif not freshness["known"]:
+            st.caption(
+                "This saved model does not record its training window. "
+                "Retrain it to store one."
+            )
+
+        st.caption("This prediction is based only on historical price/volume indicators.")
+    except Exception as exc:
+        st.error(f"Could not use the saved model: {exc}")
 
 st.subheader("Training Summary")
 
-summary_path = summary_file(ticker)
+summary_path = config.summary_path(ticker)
 if summary_path.exists():
-    with open(summary_path, "r", encoding="utf-8") as f:
+    with open(summary_path, encoding="utf-8") as f:
         summary = json.load(f)
 
     st.write(f"**Best model by F1:** {summary.get('best_model_by_f1', 'N/A')}")
-    st.write(f"**Baseline majority-class accuracy:** {summary.get('baseline_majority_class_accuracy', 0):.3f}")
+    st.write(
+        "**Baseline majority-class accuracy:** "
+        f"{summary.get('baseline_majority_class_accuracy', 0):.3f}"
+    )
+    if summary.get("data_through"):
+        fitted = f" (fitted {summary['trained_at']})" if summary.get("trained_at") else ""
+        st.caption(
+            f"These metrics come from a model trained on data through "
+            f"{summary['data_through']}{fitted}."
+        )
 
     rows = []
     for name, metrics in summary.get("models", {}).items():
-        rows.append({
-            "model": name,
-            "accuracy": metrics.get("accuracy"),
-            "precision": metrics.get("precision"),
-            "recall": metrics.get("recall"),
-            "f1": metrics.get("f1"),
-            "roc_auc": metrics.get("roc_auc"),
-        })
+        rows.append(
+            {
+                "model": name,
+                "accuracy": metrics.get("accuracy"),
+                "precision": metrics.get("precision"),
+                "recall": metrics.get("recall"),
+                "f1": metrics.get("f1"),
+                "roc_auc": metrics.get("roc_auc"),
+            }
+        )
 
     if rows:
-        st.dataframe(pd.DataFrame(rows), use_container_width=True)
+        st.dataframe(pd.DataFrame(rows), width="stretch")
 else:
     st.info("No training summary yet. Train a model to create metrics.")
 
 st.subheader("Saved Charts")
 
 chart_candidates = [
-    FIGURE_DIR / f"{model_name}_confusion_matrix.png",
-    FIGURE_DIR / f"{model_name}_feature_importance.png",
-    FIGURE_DIR / f"{model_name}_strategy_comparison.png",
+    config.figure_dir(ticker) / f"{model_name}_confusion_matrix.png",
+    config.figure_dir(ticker) / f"{model_name}_feature_importance.png",
+    config.figure_dir(ticker) / f"{model_name}_strategy_comparison.png",
 ]
 
 existing_charts = [path for path in chart_candidates if path.exists()]
@@ -159,5 +194,14 @@ else:
     st.info("No saved charts yet. Train a model to generate charts.")
 
 with st.expander("Feature Preview"):
-    display_cols = ["date", "close", "daily_return", "momentum_5", "volatility_20", "rsi_14", "macd", "target"]
-    st.dataframe(df[display_cols].tail(20), use_container_width=True)
+    display_cols = [
+        "date",
+        "close",
+        "daily_return",
+        "momentum_5",
+        "volatility_20",
+        "rsi_14",
+        "macd",
+        "target",
+    ]
+    st.dataframe(df[display_cols].tail(20), width="stretch")
