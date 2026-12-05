@@ -185,7 +185,7 @@ def _fold_groups(rows: list[dict[str, Any]]) -> list[np.ndarray]:
     return [np.array(indices, dtype=int) for indices in clusters.values()]
 
 
-def _cluster_bootstrap(
+def cluster_bootstrap(
     rows: list[dict[str, Any]],
     statistic: Callable[[np.ndarray], float | None],
     rounds: int = BOOTSTRAP_ROUNDS,
@@ -228,7 +228,7 @@ def _cluster_bootstrap_auc_ci(
     seed: int = BOOTSTRAP_SEED,
 ) -> tuple[float | None, float | None]:
     """Calendar-block interval for the pooled AUC."""
-    return _cluster_bootstrap(rows, lambda index: _auc(y[index], scores[index]), rounds, seed)
+    return cluster_bootstrap(rows, lambda index: _auc(y[index], scores[index]), rounds, seed)
 
 
 def _cluster_bootstrap_delta_ci(
@@ -243,7 +243,7 @@ def _cluster_bootstrap_delta_ci(
     The comparison is paired inside a row (both calls are scored on the same
     day), so resampling blocks keeps that pairing.
     """
-    return _cluster_bootstrap(
+    return cluster_bootstrap(
         rows,
         lambda index: float(
             model_correct[index].mean() - baseline_correct[index].mean()

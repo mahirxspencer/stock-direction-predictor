@@ -73,6 +73,11 @@ def walkforward_path() -> Path:
     return _under(REPORT_DIR, "walkforward.json")
 
 
+def magnitude_path() -> Path:
+    """Pooled next-day magnitude study report."""
+    return _under(REPORT_DIR, "magnitude.json")
+
+
 def ensure_directories() -> None:
     """Create the working directories the pipeline writes into."""
     for path in (RAW_DATA_DIR, PROCESSED_DATA_DIR, MODEL_DIR, REPORT_DIR):

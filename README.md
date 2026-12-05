@@ -1,6 +1,6 @@
 # Stock Price Direction Prediction Using Machine Learning
 
-A portfolio machine learning project that tries to predict whether a stock's next trading day closes up or down from historical OHLCV data and technical indicators - and then checks that claim out of sample. The walk-forward study below finds no next-day signal in these features (AUC at chance across 17,760 predictions), so the pipeline and the honest negative result are the deliverable.
+A portfolio machine learning project that tries to predict whether a stock's next trading day closes up or down from historical OHLCV data and technical indicators - and then checks that claim out of sample. The walk-forward study finds no next-day directional signal in these features (AUC at chance across 17,760 predictions). A companion study finds the *size* of the next move is genuinely predictable: a five-day average of volatility is a strong baseline, and a ridge model on the same information edges it out on error. The pipeline and those two measured results are the deliverable.
 
 > This project is for education and portfolio use only. It is not financial advice.
 
@@ -51,6 +51,7 @@ stock-direction-predictor/
 │   ├── train.py
 │   ├── evaluate.py
 │   ├── walkforward.py            # rolling out-of-sample validation
+│   ├── magnitude.py              # the same design, predicting the size of the move
 │   └── predict.py
 ├── tests/
 ├── requirements.txt
@@ -59,8 +60,8 @@ stock-direction-predictor/
 └── README.md
 ```
 
-`reports/walkforward.json` holds the latest validation run (gitignored, like the
-rest of `reports/`).
+`reports/walkforward.json` and `reports/magnitude.json` hold the latest study
+runs (gitignored, like the rest of `reports/`).
 
 ## Setup
 
@@ -194,6 +195,70 @@ contains 0.5 and the point estimates sit within 0.006 of it. Adding estimators
 will not change that;
 further work should start by finding information the current features do not
 contain, and should be measured with this harness before it is trusted.
+
+## What About the Size of the Move?
+
+Direction is close to a coin flip; the size of the next move is not. This
+companion study changes only the target: next-day Parkinson volatility,
+`sqrt(ln(high/low)^2 / (4 ln 2))`, built from tomorrow's high and low and
+modelled in logs. Folds, embargo, pooling and calendar-block intervals are
+identical to the direction study.
+
+Three choices keep the comparison honest. Rank skill is measured inside each
+ticker's six-month test window and then averaged over the 144 windows, because
+pooling days across tickers would reward knowing JNJ is quieter than NVDA and
+pooling across windows would reward knowing 2020 was volatile; neither is
+day-level timing. The models are given the rolling-range columns the baselines
+use, so beating a five-day average is a real test rather than a missing
+feature. And only the error difference gets an interval; the rank counts are
+descriptive.
+
+```bash
+python -m src.magnitude --start 2015-01-01 --end 2026-12-04
+```
+
+| predictor | MAE (log vol) | 95% CI | rank corr (mean of 144 windows) | range |
+|---|---|---|---|---|
+| ridge | **0.307** | 0.301 – 0.313 | **0.341** | −0.049 – 0.760 |
+| random forest | 0.313 | 0.303 – 0.328 | 0.335 | −0.023 – 0.719 |
+| gradient boosting | 0.321 | 0.312 – 0.334 | 0.308 | −0.094 – 0.709 |
+| persistence (today's vol) | 0.376 | 0.367 – 0.384 | 0.291 | −0.038 – 0.731 |
+| 5-day average | 0.318 | 0.311 – 0.326 | 0.305 | −0.039 – 0.713 |
+| 20-day average | 0.327 | 0.313 – 0.343 | 0.183 | −0.207 – 0.617 |
+
+17,760 pooled out-of-sample rows per predictor: 8 tickers, 18 six-month
+windows each.
+
+A rank correlation of about 0.31–0.34 averaged over the 144 windows is real: inside a
+single six-month window, the ordering of quiet and busy days is predictable out
+of sample. It is nothing like the 0.50 of the direction study, and it is well
+below the 0.49–0.54 that the same rows give when pooled across windows, a
+figure that would mostly measure skill at spotting 2020. Every model also ranks better than the 20-day average
+in at least 127 of 144 windows.
+
+Most of the skill is simple persistence. Today's range alone reaches rank 0.29
+and MAE 0.376; a five-day average reaches 0.305 and 0.318. Against those
+baselines the models add a little:
+
+- Ridge has the lowest error (0.307). It beats persistence on error in 137 of
+  144 windows, the five-day average in 113 (MAE improvement +0.012, interval
+  0.008–0.015), and ranks above the five-day average in 106 (+0.036).
+- The random forest matches the five-day average on error (interval −0.005 to
+  0.011) and ranks slightly better in 97 of 144.
+- Gradient boosting is no better than the five-day average on either measure.
+
+These are nine model-baseline comparisons judged on two metrics, and the
+intervals resample 18 calendar blocks rather than independent days. A single
+interval that just clears zero is weak evidence; the ridge result is reported
+because it holds in 113 of 144 windows, and the rank counts are descriptive
+rather than a significance test.
+
+**Conclusion: next-day magnitude is predictable, and most of that
+predictability is simple volatility persistence.** A regularised linear model
+adds a small, consistent error improvement on top; the tree ensembles add
+nothing. The contrast with direction is the point: the same folds and the same
+estimators go from useless to useful when the target stops asking which way the
+price went.
 
 ## Important Modeling Notes
 
