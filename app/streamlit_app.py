@@ -18,6 +18,13 @@ from src.features import add_features  # noqa: E402
 from src.predict import model_freshness, predict_from_features  # noqa: E402
 from src.train import train_models  # noqa: E402
 
+MEASURED_RESULT_NOTE = (
+    "**Measured result:** walk-forward validation across 8 tickers and 18 folds "
+    "found no next-day directional signal in these features — ROC AUC ≈ 0.50 "
+    "and every 95% interval spans chance. This dashboard demonstrates the "
+    "pipeline; it is not a trading signal."
+)
+
 st.set_page_config(
     page_title="Stock Direction Predictor",
     page_icon="📈",
@@ -26,6 +33,7 @@ st.set_page_config(
 
 st.title("📈 Stock Price Direction Prediction")
 st.caption("Educational machine learning project. Not financial advice.")
+st.info(MEASURED_RESULT_NOTE)
 
 with st.sidebar:
     st.header("Settings")
@@ -147,6 +155,11 @@ if summary_path.exists():
     with open(summary_path, encoding="utf-8") as f:
         summary = json.load(f)
 
+    st.caption(
+        "Single chronological split on one ticker: these metrics come from a "
+        "short test window and are not evidence of predictive skill. The "
+        "walk-forward result at the top of this page is the number to trust."
+    )
     st.write(f"**Best model by F1:** {summary.get('best_model_by_f1', 'N/A')}")
     st.write(
         "**Baseline majority-class accuracy:** "

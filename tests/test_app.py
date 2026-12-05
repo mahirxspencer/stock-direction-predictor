@@ -50,6 +50,10 @@ def test_dashboard_renders_without_exceptions(fake_market):
 
     assert not app.exception
     assert len(app.metric) >= 3
+    notes = " ".join(note.value for note in app.info)
+    assert "8 tickers and 18 folds" in notes
+    assert "no next-day directional signal" in notes
+    assert "not a trading signal" in notes
 
 
 def test_empty_ticker_shows_warning(fake_market):
@@ -118,6 +122,7 @@ def test_dashboard_reports_the_training_window_of_a_current_model(fake_market):
     captions = [caption.value for caption in app.caption]
     assert any("Model trained on data through" in caption for caption in captions)
     assert any("These metrics come from a model trained on data through" in c for c in captions)
+    assert any("Single chronological split on one ticker" in c for c in captions)
     assert not any("days past that" in warning.value for warning in app.warning)
 
 
