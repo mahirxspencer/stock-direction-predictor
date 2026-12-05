@@ -68,6 +68,11 @@ def raw_path(ticker: str, start: str, end: str) -> Path:
     return _under(RAW_DATA_DIR, f"{ticker}_{start}_{end}.csv")
 
 
+def walkforward_path() -> Path:
+    """Pooled walk-forward validation report."""
+    return _under(REPORT_DIR, "walkforward.json")
+
+
 def ensure_directories() -> None:
     """Create the working directories the pipeline writes into."""
     for path in (RAW_DATA_DIR, PROCESSED_DATA_DIR, MODEL_DIR, REPORT_DIR):

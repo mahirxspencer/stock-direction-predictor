@@ -47,8 +47,10 @@ stock-direction-predictor/
 │   ├── storage.py               # input validation + atomic writes
 │   ├── data_loader.py
 │   ├── features.py
+│   ├── models.py                 # the three estimators, shared by train + validation
 │   ├── train.py
 │   ├── evaluate.py
+│   ├── walkforward.py            # rolling out-of-sample validation
 │   └── predict.py
 ├── tests/
 ├── requirements.txt
@@ -56,6 +58,9 @@ stock-direction-predictor/
 ├── pyproject.toml               # ruff / mypy / pytest config
 └── README.md
 ```
+
+`reports/walkforward.json` holds the latest validation run (gitignored, like the
+rest of `reports/`).
 
 ## Setup
 
@@ -137,6 +142,43 @@ It also saves:
 - confusion matrix chart
 - equity-style cumulative strategy comparison chart
 
+## Walk-Forward Validation
+
+One chronological split cannot tell skill from a quiet six months. This rolls
+the split forward instead:
+
+```bash
+python -m src.walkforward --tickers AAPL MSFT GOOGL AMZN NVDA JPM XOM JNJ \
+    --start 2015-01-01 --train-months 36 --test-months 6 --step-months 6
+```
+
+Each fold trains on three years and tests on the next six months, never the
+reverse. The last training row is dropped, because its label is the first test
+day's close and would leak the answer. Predictions from every fold and ticker
+are pooled before scoring, so the result is one out-of-sample number per model
+instead of an average of small, noisy test sets.
+
+Result: 18 folds per ticker over 2015-2026, **17,760 pooled out-of-sample
+predictions per model**.
+
+| model | accuracy | baseline | ROC AUC | 95% CI | reads as |
+|---|---|---|---|---|---|
+| logistic regression | 0.502 | 0.521 | 0.499 | 0.490 – 0.507 | no edge |
+| random forest | 0.508 | 0.521 | 0.506 | 0.498 – 0.515 | no edge |
+| gradient boosting | 0.508 | 0.521 | 0.502 | 0.493 – 0.510 | no edge |
+
+Every AUC interval contains 0.5, and every model sits *below* the majority-class
+baseline (a gap that is small but statistically significant at this sample size:
+McNemar p = 0.0001 / 0.007 / 0.005). Per-ticker AUCs range from 0.486 to 0.523 —
+noise. In other words, the models rank next-day direction no better than chance
+and are reliably worse than "always predict the majority direction", which is
+what you should expect from indicators derived from past price alone.
+
+**Conclusion: on this feature set there is no next-day directional signal to
+find.** Adding estimators will not change that. Any further work should start
+by finding information the current features do not contain, and should be
+measured with this same harness before it is trusted.
+
 ## Important Modeling Notes
 
 This project uses chronological train/test splitting instead of random splitting because stock data is time ordered.
@@ -144,8 +186,9 @@ This project uses chronological train/test splitting instead of random splitting
 Random splitting can leak future information into the training set and make the model look better than it really is.
 
 The models are intentionally simple benchmarks. On the sample AAPL run they do
-not beat the majority-class baseline, and ROC AUC is below 0.5, so treat the
-prediction as a demo of the pipeline rather than a trading signal.
+not beat the majority-class baseline, and ROC AUC is below 0.5. The walk-forward
+study above repeats that finding across eight tickers and eighteen folds, so
+treat the prediction as a demo of the pipeline rather than a trading signal.
 
 ## Run the Streamlit Dashboard
 

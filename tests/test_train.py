@@ -167,14 +167,18 @@ def test_model_bundle_records_its_provenance(artifacts, ohlcv, monkeypatch):
 
 def test_a_failed_model_leaves_no_partial_artifacts(artifacts, ohlcv, monkeypatch):
     class _Boom:
-        def __init__(self, *args, **kwargs):
-            pass
-
         def fit(self, X, y):  # noqa: N803 - sklearn signature
             raise RuntimeError("boom")
 
+    real_build_models = train_module.build_models
+
+    def _broken_models():
+        models = real_build_models()
+        models["random_forest"] = _Boom()
+        return models
+
     monkeypatch.setattr(train_module, "download_stock_data", _fake_download(("AAA", ohlcv(320))))
-    monkeypatch.setattr(train_module, "RandomForestClassifier", _Boom)
+    monkeypatch.setattr(train_module, "build_models", _broken_models)
 
     with pytest.raises(RuntimeError, match="boom"):
         train_module.train_models("AAA", "2022-01-01", "2024-01-01")

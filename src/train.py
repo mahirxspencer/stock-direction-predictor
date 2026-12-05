@@ -4,11 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
-from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
 
 from . import config, storage
 from .data_loader import download_stock_data
@@ -19,6 +15,7 @@ from .evaluate import (
     save_strategy_chart,
 )
 from .features import add_features, get_feature_columns
+from .models import build_models
 
 
 def chronological_split(df: pd.DataFrame, train_size: float = config.TRAIN_SIZE):
@@ -93,27 +90,7 @@ def train_models(ticker: str, start: str, end: str) -> dict:
         "data_through": pd.Timestamp(feature_df["date"].max()).date().isoformat(),
     }
 
-    models = {
-        "logistic_regression": Pipeline(
-            steps=[
-                ("scaler", StandardScaler()),
-                ("model", LogisticRegression(max_iter=1000, class_weight="balanced")),
-            ]
-        ),
-        "random_forest": RandomForestClassifier(
-            n_estimators=300,
-            max_depth=6,
-            min_samples_leaf=10,
-            random_state=42,
-            class_weight="balanced",
-        ),
-        "gradient_boosting": GradientBoostingClassifier(
-            n_estimators=200,
-            learning_rate=0.03,
-            max_depth=3,
-            random_state=42,
-        ),
-    }
+    models = build_models()
 
     summary: dict[str, Any] = {
         "ticker": ticker,
