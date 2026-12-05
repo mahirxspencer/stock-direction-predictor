@@ -232,7 +232,7 @@ windows each.
 
 A rank correlation of about 0.31–0.34 averaged over the 144 windows is real: inside a
 single six-month window, the ordering of quiet and busy days is predictable out
-of sample. It is nothing like the 0.50 of the direction study, and it is well
+of sample. It is nothing like the chance-level AUC of 0.50 in the direction study, and it is well
 below the 0.49–0.54 that the same rows give when pooled across windows, a
 figure that would mostly measure skill at spotting 2020. Every model also ranks better than the 20-day average
 in at least 127 of 144 windows.

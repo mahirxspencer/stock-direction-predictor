@@ -531,6 +531,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if not any(summary["n"] for summary in report["predictors"].values()):
+        # Name the per-ticker reasons first: an invalid symbol should not read
+        # as a date-range problem.
+        for ticker, message in report["errors"].items():
+            print(f"error: {ticker}: {message}", file=sys.stderr)
         print(
             "error: no out-of-sample predictions were produced; use a longer range "
             "or a frame with more price history.",

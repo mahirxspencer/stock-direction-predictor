@@ -35,9 +35,9 @@ Magnitude, in logs: rank correlation averaged over 144 six-month windows is
 error (MAE 0.307 against 0.318 for the five-day average, interval above zero
 and better in 113 of 144 windows); the random forest and gradient boosting show
 no error difference from that average. All three rank better than the 20-day
-average in at least 127 windows. The window-level numbers are roughly 0.18–0.20
-below the pooled figures, which is exactly the level confound the design
-avoids.
+average in at least 127 windows. For the models, the window-level numbers are
+roughly 0.18–0.20 below the pooled figures, which is exactly the level confound
+the design avoids.
 
 ## What is actually left
 
