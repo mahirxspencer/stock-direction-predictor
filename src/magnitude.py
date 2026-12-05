@@ -23,7 +23,6 @@ target.
 
 from __future__ import annotations
 
-import argparse
 import math
 from statistics import mean
 from typing import Any
@@ -40,7 +39,6 @@ from .study import (
     format_delta,
     format_interval,
     format_value,
-    parse_study_args,
     run_cli,
     run_tickers,
 )
@@ -504,23 +502,6 @@ def print_report(report: dict[str, Any]) -> None:
         print(f"  {ticker:6} folds={result['folds']:<3} " + "  ".join(parts))
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    return parse_study_args(
-        "Measure how predictable next-day magnitude is, out of sample.", argv
-    )
-
-
-def _run_from_args(args: argparse.Namespace) -> dict[str, Any]:
-    return run_study(
-        args.tickers,
-        args.start,
-        args.end,
-        args.train_months,
-        args.test_months,
-        args.step_months,
-    )
-
-
 def _produced_predictions(report: dict[str, Any]) -> bool:
     return any(summary["n"] for summary in report["predictors"].values())
 
@@ -529,7 +510,7 @@ def main(argv: list[str] | None = None) -> int:
     return run_cli(
         argv,
         description="Measure how predictable next-day magnitude is, out of sample.",
-        run=_run_from_args,
+        run=run_study,
         produced_predictions=_produced_predictions,
         report_path=config.magnitude_path,
         printer=print_report,

@@ -12,7 +12,6 @@ direction better than chance, across many periods and tickers?
 
 from __future__ import annotations
 
-import argparse
 import math
 from typing import Any
 
@@ -27,7 +26,6 @@ from .study import (
     base_report,
     format_interval,
     format_value,
-    parse_study_args,
     run_cli,
     run_tickers,
 )
@@ -344,21 +342,6 @@ def print_report(report: dict[str, Any]) -> None:
         print(f"  {ticker:6} folds={result['folds']:<3} " + "  ".join(parts))
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    return parse_study_args("Walk-forward validation of the direction models.", argv)
-
-
-def _run_from_args(args: argparse.Namespace) -> dict[str, Any]:
-    return run_study(
-        args.tickers,
-        args.start,
-        args.end,
-        args.train_months,
-        args.test_months,
-        args.step_months,
-    )
-
-
 def _produced_predictions(report: dict[str, Any]) -> bool:
     return sum(summary["n"] for summary in report["pooled"].values()) > 0
 
@@ -367,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
     return run_cli(
         argv,
         description="Walk-forward validation of the direction models.",
-        run=_run_from_args,
+        run=run_study,
         produced_predictions=_produced_predictions,
         report_path=config.walkforward_path,
         printer=print_report,

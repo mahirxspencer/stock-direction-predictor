@@ -128,7 +128,7 @@ def run_cli(
     argv: list[str] | None,
     *,
     description: str,
-    run: Callable[[argparse.Namespace], dict[str, Any]],
+    run: Callable[[list[str], str, str, int, int, int], dict[str, Any]],
     produced_predictions: Callable[[dict[str, Any]], bool],
     report_path: Callable[[], Path],
     printer: Callable[[dict[str, Any]], None],
@@ -136,7 +136,14 @@ def run_cli(
     """Parse, run, explain an empty result, and write the report."""
     args = parse_study_args(description, argv)
     try:
-        report = run(args)
+        report = run(
+            args.tickers,
+            args.start,
+            args.end,
+            args.train_months,
+            args.test_months,
+            args.step_months,
+        )
     except (ValueError, FileNotFoundError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
