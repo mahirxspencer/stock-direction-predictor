@@ -19,8 +19,8 @@ from typing import Any
 
 import pandas as pd
 
-from . import storage
-from .validation import DEFAULT_TICKERS, Fold, build_folds
+from . import config, storage
+from .validation import Fold, build_folds
 
 
 @dataclass(frozen=True)
@@ -74,7 +74,7 @@ def parse_study_args(
 ) -> argparse.Namespace:
     """The CLI shared by both studies; only the description differs."""
     parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("--tickers", nargs="+", default=list(DEFAULT_TICKERS))
+    parser.add_argument("--tickers", nargs="+", default=list(config.DEFAULT_TICKERS))
     parser.add_argument("--start", default="2015-01-01", help="First date to download")
     parser.add_argument("--end", default=str(date.today()), help="Last date to download")
     parser.add_argument("--train-months", type=int, default=36)
@@ -122,6 +122,38 @@ def format_interval(interval: list[float | None]) -> str:
     """A closed interval with both ends formatted, or ``n/a``."""
     low, high = interval
     return "n/a" if low is None or high is None else f"[{low:.3f}, {high:.3f}]"
+
+
+def run_cli(
+    argv: list[str] | None,
+    *,
+    description: str,
+    run: Callable[[argparse.Namespace], dict[str, Any]],
+    produced_predictions: Callable[[dict[str, Any]], bool],
+    report_path: Callable[[], Path],
+    printer: Callable[[dict[str, Any]], None],
+) -> int:
+    """Parse, run, explain an empty result, and write the report."""
+    args = parse_study_args(description, argv)
+    try:
+        report = run(args)
+    except (ValueError, FileNotFoundError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    if not produced_predictions(report):
+        # Name the per-ticker reasons first: an invalid symbol should not read
+        # as a date-range problem.
+        for ticker, message in report["errors"].items():
+            print(f"error: {ticker}: {message}", file=sys.stderr)
+        print(
+            "error: no out-of-sample predictions were produced; use a longer range "
+            "or a frame with more price history.",
+            file=sys.stderr,
+        )
+        return 2
+
+    return finish_study(report, report_path(), printer)
 
 
 def finish_study(

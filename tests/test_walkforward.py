@@ -294,6 +294,17 @@ def test_cli_exits_two_without_writing_when_no_fold_is_usable(artifacts, ohlcv, 
     assert not config.walkforward_path().exists()
 
 
+def test_cli_names_an_invalid_ticker_instead_of_a_generic_failure(artifacts, capsys):
+    exit_code = wf.main(
+        ["--tickers", "BAD TICKER", "--start", "2020-01-01", "--end", "2021-01-01"]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "BAD TICKER" in captured.err
+    assert "Invalid ticker" in captured.err
+
+
 def test_cli_skips_a_ticker_that_cannot_download(artifacts, ohlcv, monkeypatch):
     def _download(ticker, start, end):
         if ticker == "BADTICKER":

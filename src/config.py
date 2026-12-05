@@ -18,6 +18,7 @@ REPORT_DIR = ROOT_DIR / "reports"
 
 MODEL_NAMES = ("logistic_regression", "random_forest", "gradient_boosting")
 DEFAULT_MODEL = "random_forest"
+DEFAULT_TICKERS = ("AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "JPM", "XOM", "JNJ")
 
 # Guards that keep a toy download from being reported as a trained model.
 MIN_FEATURE_ROWS = 200

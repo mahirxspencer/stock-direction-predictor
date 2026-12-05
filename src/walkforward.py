@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import sys
 from typing import Any
 
 import numpy as np
@@ -26,10 +25,10 @@ from .features import add_features, get_feature_columns
 from .models import build_models
 from .study import (
     base_report,
-    finish_study,
     format_interval,
     format_value,
     parse_study_args,
+    run_cli,
     run_tickers,
 )
 from .validation import (
@@ -349,30 +348,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parse_study_args("Walk-forward validation of the direction models.", argv)
 
 
+def _run_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    return run_study(
+        args.tickers,
+        args.start,
+        args.end,
+        args.train_months,
+        args.test_months,
+        args.step_months,
+    )
+
+
+def _produced_predictions(report: dict[str, Any]) -> bool:
+    return sum(summary["n"] for summary in report["pooled"].values()) > 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    try:
-        report = run_study(
-            args.tickers,
-            args.start,
-            args.end,
-            args.train_months,
-            args.test_months,
-            args.step_months,
-        )
-    except (ValueError, FileNotFoundError, OSError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-
-    if sum(summary["n"] for summary in report["pooled"].values()) == 0:
-        print(
-            "error: no out-of-sample predictions were produced; use a longer range "
-            "or a frame with more price history.",
-            file=sys.stderr,
-        )
-        return 2
-
-    return finish_study(report, config.walkforward_path(), print_report)
+    return run_cli(
+        argv,
+        description="Walk-forward validation of the direction models.",
+        run=_run_from_args,
+        produced_predictions=_produced_predictions,
+        report_path=config.walkforward_path,
+        printer=print_report,
+    )
 
 
 if __name__ == "__main__":

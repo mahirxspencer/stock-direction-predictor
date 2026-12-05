@@ -17,7 +17,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-DEFAULT_TICKERS = ("AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "JPM", "XOM", "JNJ")
 MIN_TRAIN_ROWS = 100
 MIN_TEST_ROWS = 20
 BOOTSTRAP_ROUNDS = 1000
