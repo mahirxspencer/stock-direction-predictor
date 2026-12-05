@@ -47,7 +47,7 @@ stock-direction-predictor/
 │   ├── storage.py               # input validation + atomic writes
 │   ├── data_loader.py
 │   ├── features.py
-│   ├── models.py                 # the three estimators, shared by train + validation
+│   ├── models.py                 # classifier + regressor registries, shared by the two studies
 │   ├── train.py
 │   ├── evaluate.py
 │   ├── walkforward.py            # rolling out-of-sample validation

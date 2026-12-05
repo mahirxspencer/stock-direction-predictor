@@ -11,7 +11,7 @@ whole published history.
 
 ## Built
 
-The pipeline end to end: download, 21 engineered features, three estimators
+The pipeline end to end: download, 21 engineered features, three classifiers
 (logistic regression, random forest, gradient boosting), a chronological split
 whose final training row is dropped so the test period cannot leak, a
 strategy-versus-buy-and-hold chart, and a saved bundle per ticker and model.
